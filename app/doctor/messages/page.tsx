@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { fmtTime } from "../../lib/supabase";
 import { subscribeToRealtime } from "../../lib/realtimeClient";
+import { PATIENTS } from "../patients/data";
 
 type Msg = { id: string; from: "doctor" | "patient"; text: string; time: string; read: boolean };
 type Thread = {
@@ -30,22 +31,37 @@ const QUICK_REPLIES = [
   "Your protocol has been updated. Check your dashboard.",
 ];
 
+const FALLBACK_THREADS: Thread[] = PATIENTS.map((p) => ({
+  id: p.id === "p1" ? "demo-patient-001" : p.id,
+  patientId: p.id === "p1" ? "demo-patient-001" : p.id,
+  patientName: p.name,
+  phone: p.phone || "+91 98765 43210",
+  injury: `${p.injury} · W${p.week}`,
+  lastMsg: "Click to view messages",
+  lastTime: p.lastSession || "Active",
+  unread: 0,
+  messages: [],
+}));
+
 export default function MessagesPage() {
-  const [threads, setThreads] = useState<Thread[]>([]);
+  const [threads, setThreads] = useState<Thread[]>(FALLBACK_THREADS);
   const [activeId, setActiveId] = useState<string>("demo-patient-001");
   const [search, setSearch] = useState("");
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
+  const activeIdRef = useRef<string>(activeId);
+  activeIdRef.current = activeId;
 
-  const loadThreads = useCallback(async () => {
+  const loadThreads = useCallback(async (selectQueryParam = false) => {
     try {
       const res = await fetch("/api/patients", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (data.success && Array.isArray(data.patients)) {
+      if (data.success && Array.isArray(data.patients) && data.patients.length > 0) {
         const mapped: Thread[] = data.patients.map(
           (p: { id: string; name: string; phone?: string; injury: string; week: number; lastSeen?: string }) => ({
             id: p.id,
@@ -62,22 +78,28 @@ export default function MessagesPage() {
         setThreads((prev) =>
           mapped.map((m) => {
             const existing = prev.find((e) => e.id === m.id);
-            return existing ? { ...m, messages: existing.messages, lastMsg: existing.lastMsg, unread: existing.unread } : m;
+            return existing && existing.messages.length > 0
+              ? { ...m, messages: existing.messages, lastMsg: existing.lastMsg, lastTime: existing.lastTime, unread: existing.unread }
+              : m;
           })
         );
 
-        const params = new URLSearchParams(window.location.search);
-        const qId = params.get("patientId");
-        if (qId && mapped.some((m) => m.id === qId)) {
-          setActiveId(qId);
-        } else if (mapped.length > 0 && !mapped.some((m) => m.id === activeId)) {
-          setActiveId(mapped[0].id);
+        if (selectQueryParam && typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          const qId = params.get("patientId");
+          if (qId && mapped.some((m) => m.id === qId)) {
+            setActiveId(qId);
+          } else if (!mapped.some((m) => m.id === activeIdRef.current)) {
+            setActiveId(mapped[0].id);
+          }
         }
       }
+    } catch {
+      // keep fallback threads
     } finally {
       setLoading(false);
     }
-  }, [activeId]);
+  }, []);
 
   const loadMessages = useCallback(async (patientId: string) => {
     if (!patientId) return;
@@ -114,16 +136,25 @@ export default function MessagesPage() {
     }
   }, []);
 
+  // Load patient threads once on mount
   useEffect(() => {
-    loadThreads();
+    loadThreads(true);
   }, [loadThreads]);
 
+  // Load active conversation & keep fresh via lightweight polling (works even on serverless)
   useEffect(() => {
     loadMessages(activeId);
+    const poll = setInterval(() => loadMessages(activeId), 5000);
+    return () => clearInterval(poll);
   }, [activeId, loadMessages]);
 
+  // Live SSE updates for instant messages & newly registered patients
   useEffect(() => {
-    const unsub = subscribeToRealtime(["message"], (ev) => {
+    const unsub = subscribeToRealtime(["message", "profile"], (ev) => {
+      if (ev.type === "profile") {
+        loadThreads(false);
+        return;
+      }
       const m = ev.payload as {
         id: string;
         from_user: string;
@@ -151,13 +182,13 @@ export default function MessagesPage() {
             messages: [...t.messages, formatted],
             lastMsg: formatted.text,
             lastTime: formatted.time,
-            unread: peer === activeId ? 0 : t.unread + 1,
+            unread: peer === activeIdRef.current ? 0 : t.unread + 1,
           };
         })
       );
     });
     return () => unsub();
-  }, [activeId]);
+  }, [loadThreads]);
 
   const active = threads.find((t) => t.id === activeId) ?? threads[0];
   const filtered = threads.filter(
@@ -175,6 +206,7 @@ export default function MessagesPage() {
     const text = input.trim();
     if (!text || sending || !active) return;
     setSending(true);
+    setErrorMsg("");
 
     const tempId = `temp-${Date.now()}`;
     const newMsg: Msg = {
@@ -200,21 +232,23 @@ export default function MessagesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ to_user: active.id, text }),
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.message?.id) {
-          setThreads((prev) =>
-            prev.map((t) =>
-              t.id === active.id
-                ? {
-                    ...t,
-                    messages: t.messages.map((m) => (m.id === tempId ? { ...m, id: json.message.id } : m)),
-                  }
-                : t
-            )
-          );
-        }
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setErrorMsg(json.error || "Could not send message. Please sign in again.");
+      } else if (json.message?.id) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === active.id
+              ? {
+                  ...t,
+                  messages: t.messages.map((m) => (m.id === tempId ? { ...m, id: json.message.id } : m)),
+                }
+              : t
+          )
+        );
       }
+    } catch {
+      setErrorMsg("Network error while sending message.");
     } finally {
       setSending(false);
     }
@@ -239,7 +273,7 @@ export default function MessagesPage() {
 
   return (
     <div className="animate-in fade-in duration-500" style={{ height: "calc(100vh - 128px)", display: "flex", flexDirection: "column" }}>
-      <div style={{ marginBottom: 20, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <div style={{ marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div>
           <h2 style={{ fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 800, color: "var(--text-1)", marginBottom: 4 }}>
             Messages
@@ -253,12 +287,15 @@ export default function MessagesPage() {
             )}
           </p>
         </div>
-        {toast && <span className="badge badge-green text-xs">{toast}</span>}
+        <div className="flex items-center gap-2">
+          {errorMsg && <span className="badge badge-red text-xs">{errorMsg}</span>}
+          {toast && <span className="badge badge-green text-xs">{toast}</span>}
+        </div>
       </div>
 
-      <div style={{ flex: 1, display: "grid", gridTemplateColumns: "320px 1fr", background: "#fff", border: "1px solid var(--border)", borderRadius: "var(--r-xl)", boxShadow: "var(--shadow-card)", overflow: "hidden", minHeight: 0 }}>
+      <div className="flex-1 grid grid-cols-1 md:grid-cols-[300px_1fr] bg-white border border-[var(--border)] rounded-[var(--r-xl)] shadow-[var(--shadow-card)] overflow-hidden min-h-0">
         {/* Thread list */}
-        <div style={{ borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <div className="border-b md:border-b-0 md:border-r border-[var(--border)] flex flex-col overflow-hidden max-h-[240px] md:max-h-none">
           <div style={{ padding: "14px 14px 10px", borderBottom: "1px solid var(--border)" }}>
             <div style={{ position: "relative" }}>
               <Search style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", width: 14, height: 14, color: "var(--text-3)" }} />
@@ -266,7 +303,7 @@ export default function MessagesPage() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search patients..."
-                style={{ paddingLeft: "34px", padding: "8px 12px 8px 34px", borderRadius: "var(--r-md)", border: "1px solid var(--border)", background: "var(--bg-input)", fontSize: 13, width: "100%", outline: "none", color: "var(--text-1)" }}
+                style={{ padding: "8px 12px 8px 34px", borderRadius: "var(--r-md)", border: "1px solid var(--border)", background: "var(--bg-input)", fontSize: 13, width: "100%", outline: "none", color: "var(--text-1)" }}
               />
             </div>
           </div>
@@ -311,7 +348,7 @@ export default function MessagesPage() {
         </div>
 
         {/* Chat panel */}
-        <div style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <div style={{ display: "flex", flexDirection: "column", overflow: "hidden", minHeight: 0 }}>
           <div style={{ padding: "14px 20px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <div style={{ width: 40, height: 40, borderRadius: "50%", background: "linear-gradient(135deg, var(--secondary-light), var(--primary-light))", border: "2px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "var(--font-display)", fontSize: 13, fontWeight: 800, color: "var(--secondary)" }}>

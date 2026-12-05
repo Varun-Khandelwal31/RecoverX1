@@ -3,7 +3,7 @@ import {
   createMessageRecord,
   createNotificationRecord,
   findUserById,
-  getMessagesBetween,
+  getDatabase,
   markMessagesAsRead,
 } from "@/app/lib/server/db";
 import { getAuthSession } from "@/app/lib/server/auth";
@@ -19,19 +19,45 @@ export async function GET(req: Request) {
     }
 
     const { searchParams } = new URL(req.url);
-    const peerId =
-      searchParams.get("peerId") ||
-      (session.role === "patient"
-        ? searchParams.get("u1") || "demo-doctor-001"
-        : searchParams.get("u2") || "demo-patient-001");
+    const db = getDatabase();
 
-    const selfId = session.id;
-    markMessagesAsRead(selfId, peerId);
-    const messages = getMessagesBetween(selfId, peerId);
+    if (session.role === "doctor") {
+      const patientId =
+        searchParams.get("peerId") ||
+        searchParams.get("u2") ||
+        "demo-patient-001";
+
+      markMessagesAsRead(session.id, patientId);
+      markMessagesAsRead("demo-doctor-001", patientId);
+
+      const messages = db.messages
+        .filter((m) => m.from_user === patientId || m.to_user === patientId)
+        .sort(
+          (a, b) =>
+            new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+
+      return NextResponse.json({ success: true, messages });
+    }
+
+    // Patient sees all care-team messages addressed to or sent by this patient
+    const peerId = searchParams.get("peerId") || "demo-doctor-001";
+    markMessagesAsRead(session.id, peerId);
+
+    const messages = db.messages
+      .filter((m) => m.from_user === session.id || m.to_user === session.id)
+      .sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      );
+
     return NextResponse.json({ success: true, messages });
   } catch (error) {
     console.error("GET /api/messages error:", error);
-    return NextResponse.json({ success: false, error: "Failed to fetch messages" }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: "Failed to fetch messages" },
+      { status: 500 }
+    );
   }
 }
 
@@ -46,7 +72,10 @@ export async function POST(req: Request) {
     const { to_user, text } = body;
 
     if (!text || !String(text).trim() || !to_user) {
-      return NextResponse.json({ error: "Missing required message fields" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Missing required message fields" },
+        { status: 400 }
+      );
     }
 
     const sender = findUserById(session.id);
@@ -56,14 +85,19 @@ export async function POST(req: Request) {
       from_user: session.id,
       to_user,
       from_role: session.role,
-      from_name: sender?.name || (session.role === "doctor" ? "Dr. Meera Kapoor" : "Patient"),
-      to_name: recipient?.name || (session.role === "doctor" ? "Patient" : "Dr. Meera Kapoor"),
+      from_name:
+        sender?.name ||
+        (session.role === "doctor" ? "Dr. Meera Kapoor" : "Patient"),
+      to_name:
+        recipient?.name ||
+        (session.role === "doctor" ? "Patient" : "Dr. Meera Kapoor"),
       text: String(text).trim(),
     });
 
     emitRealtimeEvent({
       type: "message",
       targetUsers: [session.id, to_user],
+      targetRole: session.role === "patient" ? "doctor" : undefined,
       payload: newMsg,
     });
 
@@ -72,17 +106,24 @@ export async function POST(req: Request) {
       type: "MESSAGE",
       title: `New message from ${newMsg.from_name}`,
       message: newMsg.text.slice(0, 80),
-      href: recipient?.role === "doctor" ? `/doctor/messages?patientId=${session.id}` : "/messages",
+      href:
+        session.role === "patient"
+          ? `/doctor/messages?patientId=${session.id}`
+          : "/messages",
     });
     emitRealtimeEvent({
       type: "notification",
       targetUsers: [to_user],
+      targetRole: session.role === "patient" ? "doctor" : undefined,
       payload: notif,
     });
 
     return NextResponse.json({ success: true, message: newMsg }, { status: 201 });
   } catch (error) {
     console.error("POST /api/messages error:", error);
-    return NextResponse.json({ success: false, error: "Failed to send message" }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: "Failed to send message" },
+      { status: 500 }
+    );
   }
 }

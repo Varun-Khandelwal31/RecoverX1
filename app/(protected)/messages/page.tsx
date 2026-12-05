@@ -115,6 +115,7 @@ export default function PatientMessagesPage() {
     }
 
     loadThread();
+    const poll = setInterval(loadThread, 5000);
 
     const unsub = subscribeToRealtime(["message", "clinical_note", "appointment"], (ev) => {
       if (ev.type === "message" && ev.payload && typeof ev.payload === "object") {
@@ -144,6 +145,7 @@ export default function PatientMessagesPage() {
     });
 
     return () => {
+      clearInterval(poll);
       unsub();
     };
   }, [loadThread]);

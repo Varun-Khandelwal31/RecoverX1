@@ -494,14 +494,24 @@ export default function DoctorDashboard() {
                       </span>
                     </td>
                     <td style={{ padding: "14px" }}>
-                      <Link
-                        href={`/doctor/patients/${p.id}`}
-                        style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, borderRadius: "50%", background: "var(--bg-subtle)", border: "1px solid var(--border)", color: "var(--text-3)", transition: "all 0.15s" }}
-                        onMouseEnter={e => { e.currentTarget.style.background = "var(--primary-light)"; e.currentTarget.style.color = "var(--primary)"; }}
-                        onMouseLeave={e => { e.currentTarget.style.background = "var(--bg-subtle)"; e.currentTarget.style.color = "var(--text-3)"; }}
-                      >
-                        <ChevronRight style={{ width: 13, height: 13 }} />
-                      </Link>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <Link
+                          href={`/doctor/messages?patientId=${p.id}`}
+                          title={`Message ${p.name}`}
+                          style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, borderRadius: "50%", background: "var(--secondary-light)", border: "1px solid rgba(91,110,245,0.2)", color: "var(--secondary)", transition: "all 0.15s" }}
+                        >
+                          <MessageCircle style={{ width: 13, height: 13 }} />
+                        </Link>
+                        <Link
+                          href={`/doctor/patients/${p.id}`}
+                          title={`View ${p.name}`}
+                          style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, borderRadius: "50%", background: "var(--bg-subtle)", border: "1px solid var(--border)", color: "var(--text-3)", transition: "all 0.15s" }}
+                          onMouseEnter={e => { e.currentTarget.style.background = "var(--primary-light)"; e.currentTarget.style.color = "var(--primary)"; }}
+                          onMouseLeave={e => { e.currentTarget.style.background = "var(--bg-subtle)"; e.currentTarget.style.color = "var(--text-3)"; }}
+                        >
+                          <ChevronRight style={{ width: 13, height: 13 }} />
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 );

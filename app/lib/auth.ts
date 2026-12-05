@@ -1,6 +1,5 @@
 /**
- * Thin localStorage auth store.
- * Works in browser only — always check if window is defined.
+ * Client auth store synchronized with signed httpOnly server sessions.
  */
 
 export type UserRole = "patient" | "doctor";
@@ -10,7 +9,6 @@ export interface AuthUser {
   name: string;
   email: string;
   role: UserRole;
-  // Patient-specific fields (optional for doctors)
   week?: number;
   surgeryType?: string;
   surgeryDate?: string;
@@ -19,6 +17,22 @@ export interface AuthUser {
   hospital?: string;
   plan?: string;
   accessCode?: string;
+  targetRom?: number;
+  currentRom?: number;
+  phone?: string;
+  dateOfBirth?: string;
+  gender?: string;
+  emergencyName?: string;
+  emergencyPhone?: string;
+  specialty?: string;
+  regNumber?: string;
+  telehealthEnabled?: boolean;
+  consultSlotMinutes?: number;
+  availabilityHours?: string;
+  painAlertThreshold?: number;
+  missedSessionsAlert?: number;
+  romLagAlert?: boolean;
+  avatarUrl?: string;
 }
 
 const KEY = "recoverx_user";
@@ -47,10 +61,55 @@ export function updateUser(patch: Partial<AuthUser>): void {
   saveUser({ ...current, ...patch });
 }
 
+export async function updateProfileOnServer(
+  patch: Partial<AuthUser> & { regenerateAccessCode?: boolean }
+): Promise<AuthUser | null> {
+  try {
+    const res = await fetch("/api/auth/me", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.success && data.user) {
+      saveUser(data.user);
+      return data.user as AuthUser;
+    }
+  } catch {
+    // ignore network error
+  }
+  return null;
+}
+
 export function clearUser(): void {
   if (typeof window === "undefined") return;
   localStorage.removeItem(KEY);
   localStorage.removeItem(LEGACY_KEY);
+  try {
+    fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
+export async function syncUserWithServer(): Promise<AuthUser | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const res = await fetch("/api/auth/me", { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.authenticated && data.user) {
+      saveUser(data.user);
+      return data.user as AuthUser;
+    }
+    // Server says not authenticated — clear stale localStorage
+    localStorage.removeItem(KEY);
+    localStorage.removeItem(LEGACY_KEY);
+    return null;
+  } catch {
+    return getUser();
+  }
 }
 
 /** Returns initials (up to 2 chars) from a full name */

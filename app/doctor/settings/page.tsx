@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { getUser } from "../../lib/auth";
+import { getUser, updateProfileOnServer } from "../../lib/auth";
 import {
   Settings, User, Shield, Bell, Save,
   CheckCircle2, Download, Video, Phone, Mail, Clock
@@ -33,6 +33,15 @@ export default function DoctorSettingsPage() {
     if (u) {
       if (u.name) setName(u.name.startsWith("Dr.") ? u.name : `Dr. ${u.name}`);
       if (u.email) setEmail(u.email);
+      if (u.specialty) setSpecialty(u.specialty);
+      if (u.regNumber) setRegNumber(u.regNumber);
+      if (u.hospital) setHospital(u.hospital);
+      if (u.phone) setPhone(u.phone);
+      if (u.telehealthEnabled !== undefined) setTelehealthEnabled(u.telehealthEnabled);
+      if (u.consultSlotMinutes) setConsultSlotMinutes(u.consultSlotMinutes);
+      if (u.availabilityHours) setAvailabilityHours(u.availabilityHours);
+      if (u.painAlertThreshold) setPainAlertThreshold(u.painAlertThreshold);
+      if (u.missedSessionsAlert) setMissedSessionsAlert(u.missedSessionsAlert);
     }
 
     try {
@@ -56,7 +65,7 @@ export default function DoctorSettingsPage() {
     }
   }, []);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const data = {
       name,
@@ -75,6 +84,19 @@ export default function DoctorSettingsPage() {
     };
     try {
       localStorage.setItem("recoverx_doctor_settings", JSON.stringify(data));
+      await updateProfileOnServer({
+        name,
+        specialty,
+        regNumber,
+        hospital,
+        phone,
+        telehealthEnabled,
+        consultSlotMinutes,
+        availabilityHours,
+        painAlertThreshold,
+        missedSessionsAlert,
+        romLagAlert,
+      });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {

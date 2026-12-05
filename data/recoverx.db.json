@@ -1,0 +1,569 @@
+{
+  "users": [
+    {
+      "id": "demo-patient-001",
+      "name": "Arjun Sharma",
+      "email": "arjun@recoverx.health",
+      "passwordHash": "scrypt$a31fe3d9f1dd56247197a7d89a887fa7$77db73854366b34956fc7dbd3ff7a3654987f774bd9453784677097b4147f4e3306e50617f68651f5425207435a742a633733ef866284f806fdc0c6d009dc711",
+      "role": "patient",
+      "week": 3,
+      "surgeryType": "Total Knee Replacement",
+      "surgeryDate": "2026-05-01",
+      "side": "Right",
+      "surgeon": "Dr. Meera Kapoor",
+      "hospital": "Apollo Orthopaedic Centre",
+      "plan": "pro",
+      "accessCode": "RX-2026",
+      "targetRom": 110,
+      "currentRom": 82,
+      "phone": "+91 98765 43210",
+      "createdAt": "2026-05-01T08:00:00.000Z"
+    },
+    {
+      "id": "demo-doctor-001",
+      "name": "Dr. Meera Kapoor",
+      "email": "dr.meera@recoverx.health",
+      "passwordHash": "scrypt$47c3d768ada37e22392e1345efe4968a$258d4652b78cfaf7042b8f3c9f99913e2508eca384aa0b2dd6bc11bd77da67cfc43028922381cc4165bef2884d1681ba1aa6f83a3946004c086079c81de50799",
+      "role": "doctor",
+      "week": 1,
+      "hospital": "Apollo Orthopaedic Centre",
+      "phone": "+91 98765 00002",
+      "createdAt": "2026-04-15T08:00:00.000Z"
+    },
+    {
+      "id": "p2",
+      "name": "Meera Iyer",
+      "email": "meera.iyer@example.com",
+      "passwordHash": "ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f",
+      "role": "patient",
+      "week": 6,
+      "surgeryType": "TKR – Post-op W6",
+      "surgeryDate": "2026-04-10",
+      "side": "Left",
+      "surgeon": "Dr. Meera Kapoor",
+      "hospital": "Apollo Orthopaedic Centre",
+      "targetRom": 90,
+      "currentRom": 68,
+      "phone": "+91 98765 11111",
+      "createdAt": "2026-04-10T08:00:00.000Z"
+    },
+    {
+      "id": "p3",
+      "name": "Rahul Verma",
+      "email": "rahul.verma@example.com",
+      "passwordHash": "ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f",
+      "role": "patient",
+      "week": 9,
+      "surgeryType": "Rotator Cuff – W9",
+      "surgeryDate": "2026-03-20",
+      "side": "Right",
+      "surgeon": "Dr. Meera Kapoor",
+      "hospital": "Apollo Orthopaedic Centre",
+      "targetRom": 100,
+      "currentRom": 95,
+      "phone": "+91 98765 22222",
+      "createdAt": "2026-03-20T08:00:00.000Z"
+    },
+    {
+      "id": "p4",
+      "name": "Sunita Pillai",
+      "email": "sunita.pillai@example.com",
+      "passwordHash": "ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f",
+      "role": "patient",
+      "week": 2,
+      "surgeryType": "Hip Replacement – W2",
+      "surgeryDate": "2026-05-14",
+      "side": "Left",
+      "surgeon": "Dr. Meera Kapoor",
+      "hospital": "Apollo Orthopaedic Centre",
+      "targetRom": 80,
+      "currentRom": 40,
+      "phone": "+91 98765 33333",
+      "createdAt": "2026-05-14T08:00:00.000Z"
+    },
+    {
+      "id": "p5",
+      "name": "Karan Mehta",
+      "email": "karan.mehta@example.com",
+      "passwordHash": "ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f",
+      "role": "patient",
+      "week": 4,
+      "surgeryType": "Patellar Tendon – W4",
+      "surgeryDate": "2026-04-28",
+      "side": "Right",
+      "surgeon": "Dr. Meera Kapoor",
+      "hospital": "Apollo Orthopaedic Centre",
+      "targetRom": 110,
+      "currentRom": 88,
+      "phone": "+91 98765 44444",
+      "createdAt": "2026-04-28T08:00:00.000Z"
+    },
+    {
+      "name": "Varun Khandelwal",
+      "email": "varunkhandelwal16nov@gmail.com",
+      "passwordHash": "bac43c4b618f32885ae77019d4ba05279282561bc054389871d2d787c4bf1aa4",
+      "role": "patient",
+      "week": 1,
+      "surgeryType": "Post-Operative Rehabilitation",
+      "side": "Right",
+      "targetRom": 90,
+      "currentRom": 0,
+      "accessCode": "RX-4873",
+      "id": "user-1793250471436-481xx",
+      "createdAt": "2026-10-29T05:07:51.436Z"
+    }
+  ],
+  "sessions": [
+    {
+      "id": 1793207924841,
+      "user_id": "demo-patient-001",
+      "exercise_name": "Heel Slides",
+      "exercise_key": "heel-slides",
+      "achieved_angle": 82,
+      "target_angle": 90,
+      "avg_angle": 78,
+      "rep_count": 10,
+      "correct_reps": 9,
+      "form_score": 90,
+      "pain_before": 2,
+      "pain_after": 3,
+      "duration_seconds": 420,
+      "status": "COMPLETED",
+      "week_number": 3,
+      "angle_log": [
+        {
+          "t": 0,
+          "a": 15
+        },
+        {
+          "t": 5000,
+          "a": 45
+        },
+        {
+          "t": 10000,
+          "a": 78
+        },
+        {
+          "t": 15000,
+          "a": 82
+        },
+        {
+          "t": 20000,
+          "a": 80
+        },
+        {
+          "t": 25000,
+          "a": 82
+        },
+        {
+          "t": 30000,
+          "a": 20
+        }
+      ],
+      "feedback_log": [
+        {
+          "text": "Starting Heel Slides. Target angle is 90 degrees.",
+          "type": "encouragement",
+          "t": 100
+        },
+        {
+          "text": "Target reached! Hold steady.",
+          "type": "encouragement",
+          "t": 15200
+        },
+        {
+          "text": "Rep 10 complete, great form.",
+          "type": "encouragement",
+          "t": 410000
+        }
+      ],
+      "started_at": "2026-10-28T17:18:44.841Z",
+      "ended_at": "2026-10-28T17:25:44.841Z"
+    },
+    {
+      "id": 1793125124841,
+      "user_id": "demo-patient-001",
+      "exercise_name": "Straight Leg Raise",
+      "exercise_key": "straight-leg-raise",
+      "achieved_angle": 42,
+      "target_angle": 45,
+      "avg_angle": 38,
+      "rep_count": 10,
+      "correct_reps": 8,
+      "form_score": 80,
+      "pain_before": 3,
+      "pain_after": 3,
+      "duration_seconds": 360,
+      "status": "COMPLETED",
+      "week_number": 3,
+      "angle_log": [
+        {
+          "t": 0,
+          "a": 5
+        },
+        {
+          "t": 4000,
+          "a": 25
+        },
+        {
+          "t": 8000,
+          "a": 42
+        },
+        {
+          "t": 12000,
+          "a": 10
+        }
+      ],
+      "feedback_log": [
+        {
+          "text": "Target reached! Hold steady.",
+          "type": "encouragement",
+          "t": 8100
+        }
+      ],
+      "started_at": "2026-10-27T18:18:44.841Z",
+      "ended_at": "2026-10-27T18:24:44.841Z"
+    },
+    {
+      "id": 1793038724841,
+      "user_id": "demo-patient-001",
+      "exercise_name": "Knee Flexion",
+      "exercise_key": "knee-flexion",
+      "achieved_angle": 80,
+      "target_angle": 90,
+      "avg_angle": 75,
+      "rep_count": 10,
+      "correct_reps": 8,
+      "form_score": 80,
+      "pain_before": 2,
+      "pain_after": 2,
+      "duration_seconds": 390,
+      "status": "COMPLETED",
+      "week_number": 3,
+      "angle_log": [],
+      "feedback_log": [],
+      "started_at": "2026-10-26T18:18:44.841Z",
+      "ended_at": "2026-10-26T18:25:14.841Z"
+    },
+    {
+      "id": 1792952324841,
+      "user_id": "demo-patient-001",
+      "exercise_name": "Quad Sets",
+      "exercise_key": "quad-sets",
+      "achieved_angle": 0,
+      "target_angle": 0,
+      "avg_angle": 2,
+      "rep_count": 10,
+      "correct_reps": 10,
+      "form_score": 100,
+      "pain_before": 2,
+      "pain_after": 2,
+      "duration_seconds": 300,
+      "status": "COMPLETED",
+      "week_number": 3,
+      "angle_log": [],
+      "feedback_log": [],
+      "started_at": "2026-10-25T18:18:44.841Z",
+      "ended_at": "2026-10-25T18:23:44.841Z"
+    }
+  ],
+  "checkins": [
+    {
+      "id": "chk-1793211524841",
+      "user_id": "demo-patient-001",
+      "pain_score": 2,
+      "swelling": "Mild",
+      "mood": "Good",
+      "slept_well": true,
+      "notes": "Knee feels much looser this morning after yesterday's flexion work.",
+      "insight": "Consistent exercise streak is accelerating range of motion by 14% over baseline.",
+      "created_at": "2026-10-28T14:18:44.841Z"
+    },
+    {
+      "id": "chk-1793125124841",
+      "user_id": "demo-patient-001",
+      "pain_score": 3,
+      "swelling": "Mild",
+      "mood": "Good",
+      "slept_well": true,
+      "notes": "Slight stiffness upon waking, resolved after 10 min cold compress.",
+      "insight": "Mild swelling is clinically normal for Week 3 post-op.",
+      "created_at": "2026-10-27T18:18:44.841Z"
+    }
+  ],
+  "messages": [
+    {
+      "id": "msg-1",
+      "from_user": "demo-patient-001",
+      "to_user": "demo-doctor-001",
+      "from_role": "patient",
+      "from_name": "Arjun Sharma",
+      "to_name": "Dr. Meera Kapoor",
+      "text": "Good morning Doctor Meera. I've been doing the heel slides and achieved 82 degrees today with minimal pain!",
+      "read": true,
+      "created_at": "2026-10-28T16:18:44.841Z"
+    },
+    {
+      "id": "msg-2",
+      "from_user": "demo-doctor-001",
+      "to_user": "demo-patient-001",
+      "from_role": "doctor",
+      "from_name": "Dr. Meera Kapoor",
+      "to_name": "Arjun Sharma",
+      "text": "Excellent work Arjun! Reaching 82° in Week 3 puts you well on track for your 90° target next week. Keep maintaining that clean form and don't push past mild discomfort.",
+      "read": true,
+      "created_at": "2026-10-28T16:48:44.841Z"
+    }
+  ],
+  "prescriptions": [
+    {
+      "id": "rx-1",
+      "doctor_id": "demo-doctor-001",
+      "patient_id": "demo-patient-001",
+      "exercise_name": "Heel Slides",
+      "exercise_key": "heel-slides",
+      "target_angle": 90,
+      "target_reps": 10,
+      "sets": 3,
+      "frequency": "2x daily",
+      "notes": "Hold at peak flexion for 3 seconds. Keep heel lightly touching the surface.",
+      "created_at": "2026-10-21T18:18:44.841Z"
+    },
+    {
+      "id": "rx-2",
+      "doctor_id": "demo-doctor-001",
+      "patient_id": "demo-patient-001",
+      "exercise_name": "Straight Leg Raise",
+      "exercise_key": "straight-leg-raise",
+      "target_angle": 45,
+      "target_reps": 10,
+      "sets": 2,
+      "frequency": "Daily",
+      "notes": "Keep knee locked fully straight before initiating upward lift.",
+      "created_at": "2026-10-21T18:18:44.841Z"
+    },
+    {
+      "id": "rx-3",
+      "doctor_id": "demo-doctor-001",
+      "patient_id": "demo-patient-001",
+      "exercise_name": "Quad Sets",
+      "exercise_key": "quad-sets",
+      "target_angle": 0,
+      "target_reps": 10,
+      "sets": 3,
+      "frequency": "3x daily",
+      "notes": "Press the back of the knee firmly into the mat for 5 full seconds.",
+      "created_at": "2026-10-21T18:18:44.841Z"
+    }
+  ],
+  "appointments": [
+    {
+      "id": "apt-1",
+      "doctor_id": "demo-doctor-001",
+      "patient_id": "demo-patient-001",
+      "patient_name": "Arjun Sharma",
+      "doctor_name": "Dr. Meera Kapoor",
+      "date": "Tomorrow",
+      "time": "09:00 AM",
+      "type": "Clinical ROM & Gait Assessment",
+      "duration": "25 min",
+      "status": "confirmed"
+    },
+    {
+      "id": "apt-2",
+      "doctor_id": "demo-doctor-001",
+      "patient_id": "p4",
+      "patient_name": "Sunita Pillai",
+      "doctor_name": "Dr. Meera Kapoor",
+      "date": "Tomorrow",
+      "time": "10:30 AM",
+      "type": "Pain & Swelling Review",
+      "duration": "30 min",
+      "status": "scheduled"
+    },
+    {
+      "id": "apt-3",
+      "doctor_id": "demo-doctor-001",
+      "patient_id": "p2",
+      "patient_name": "Meera Iyer",
+      "doctor_name": "Dr. Meera Kapoor",
+      "date": "May 24, 2026",
+      "time": "12:00 PM",
+      "type": "Protocol Adjustment",
+      "duration": "20 min",
+      "status": "confirmed"
+    }
+  ],
+  "doctors": [
+    {
+      "id": "doc-1",
+      "name": "Dr. Meera Kapoor",
+      "specialty": "Orthopedic",
+      "rating": 4.9,
+      "phone": "+91 98765 00002",
+      "address": "Apollo Orthopaedic Centre, MG Road",
+      "city": "Connaught Place, New Delhi",
+      "lat": 28.6315,
+      "lng": 77.2167,
+      "distanceKm": 1.8,
+      "experienceYears": 16,
+      "hospital": "Apollo Hospitals",
+      "verified": true
+    },
+    {
+      "id": "doc-2",
+      "name": "Dr. Rajeshwar Sen",
+      "specialty": "Physiotherapist",
+      "rating": 4.8,
+      "phone": "+91 98765 00001",
+      "address": "MotionCure Advanced Physical Therapy, Civil Lines",
+      "city": "Civil Lines, New Delhi",
+      "lat": 28.6782,
+      "lng": 77.2215,
+      "distanceKm": 3.4,
+      "experienceYears": 12,
+      "hospital": "MotionCure Clinics",
+      "verified": true
+    },
+    {
+      "id": "doc-3",
+      "name": "Dr. Ananya Deshmukh",
+      "specialty": "Physiotherapist",
+      "rating": 4.7,
+      "phone": "+91 98765 00003",
+      "address": "ActiveCare Sports & Post-Op Rehab Centre",
+      "city": "South Extension II, New Delhi",
+      "lat": 28.5684,
+      "lng": 77.2189,
+      "distanceKm": 4.6,
+      "experienceYears": 14,
+      "hospital": "ActiveCare Health",
+      "verified": true
+    },
+    {
+      "id": "doc-4",
+      "name": "Dr. Vikramaditya Singhania",
+      "specialty": "Orthopedic",
+      "rating": 4.9,
+      "phone": "+91 98765 00004",
+      "address": "JointCare Joint Reconstruction Institute",
+      "city": "Saket, New Delhi",
+      "lat": 28.5244,
+      "lng": 77.2177,
+      "distanceKm": 6.8,
+      "experienceYears": 22,
+      "hospital": "Max Healthcare",
+      "verified": true
+    },
+    {
+      "id": "doc-5",
+      "name": "Dr. Shweta Mukherjee",
+      "specialty": "Physiotherapist",
+      "rating": 4.6,
+      "phone": "+91 98765 00005",
+      "address": "RehabPlus Neuro & Ortho Physical Therapy",
+      "city": "Vasant Kunj, New Delhi",
+      "lat": 28.5398,
+      "lng": 77.1558,
+      "distanceKm": 8.2,
+      "experienceYears": 9,
+      "hospital": "Fortis Escorts",
+      "verified": true
+    }
+  ],
+  "clinical_notes": [
+    {
+      "id": "note-1",
+      "doctor_id": "demo-doctor-001",
+      "patient_id": "demo-patient-001",
+      "note": "Patient demonstrating solid quadriceps activation. Surgical incision well-healed, zero erythema. Range of motion has reached 82° active flexion. Cleared to advance heel slides to 95° target.",
+      "type": "progress",
+      "created_at": "2026-10-27T18:18:44.841Z"
+    }
+  ],
+  "reports": [
+    {
+      "id": "rep-1",
+      "user_id": "demo-patient-001",
+      "patient_name": "Arjun Sharma",
+      "file_name": "arjun-discharge-summary.pdf",
+      "surgery_type": "Total Knee Replacement",
+      "surgery_date": "2026-05-01",
+      "surgeon_name": "Dr. Meera Kapoor",
+      "hospital": "Apollo Orthopaedic Centre",
+      "operated_side": "RIGHT",
+      "current_week": 3,
+      "prescribed_exercises": [
+        {
+          "name": "Heel Slides",
+          "targetAngle": 90,
+          "reps": 10,
+          "sets": 3,
+          "frequency": "2x daily"
+        },
+        {
+          "name": "Straight Leg Raise",
+          "targetAngle": 45,
+          "reps": 10,
+          "sets": 2,
+          "frequency": "Daily"
+        },
+        {
+          "name": "Quad Sets",
+          "targetAngle": 0,
+          "reps": 10,
+          "sets": 3,
+          "frequency": "3x daily"
+        }
+      ],
+      "allowed_rom": {
+        "min": 0,
+        "max": 95
+      },
+      "weight_bearing": "Weight-bearing as tolerated with walker",
+      "restrictions": [
+        "Avoid pivoting on operated knee",
+        "No deep squats until cleared"
+      ],
+      "red_flags": [
+        "Fever > 38.5°C or wound drainage",
+        "Sudden calf swelling"
+      ],
+      "follow_up_date": "2026-06-15",
+      "notes": "Post-op Day 21 milestone review. Progress active knee flexion toward 95°.",
+      "status": "reviewed",
+      "ai_summary": "Discharge letter processed. 3 exercises prescribed. ROM target 95°. No acute red flags.",
+      "created_at": "2026-11-30T06:57:59.258Z"
+    }
+  ],
+  "emergency_contacts": [
+    {
+      "user_id": "demo-patient-001",
+      "name": "Priya Sharma",
+      "phone": "+91 98765 11111",
+      "updated_at": "2026-11-30T06:57:59.258Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "notif-1",
+      "user_id": "demo-patient-001",
+      "type": "SESSION_REMINDER",
+      "title": "Today's Rehab Plan Ready",
+      "message": "Heel Slides (Target 90°) and Straight Leg Raise are queued for today.",
+      "href": "/session",
+      "read": false,
+      "created_at": "2026-12-05T06:27:59.258Z"
+    },
+    {
+      "id": "notif-2",
+      "user_id": "demo-doctor-001",
+      "type": "PAIN_ALERT",
+      "title": "Patient Review Recommended",
+      "message": "Sunita Pillai has missed sessions — clinical follow-up scheduled.",
+      "href": "/doctor/patients/p4",
+      "read": false,
+      "created_at": "2026-12-05T05:57:59.258Z"
+    }
+  ]
+}

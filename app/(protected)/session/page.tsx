@@ -181,10 +181,20 @@ export default function ExerciseSelectionPage() {
   const [hasReport, setHasReport] = useState(false);
 
   useEffect(() => {
-    const r = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
-    if (r) {
-      setHasReport(true);
-    }
+    fetch("/api/reports")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.reports) && data.reports.length > 0) {
+          setHasReport(true);
+          return;
+        }
+        const r = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
+        if (r) setHasReport(true);
+      })
+      .catch(() => {
+        const r = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
+        if (r) setHasReport(true);
+      });
   }, []);
 
   return (

@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import { getBrowserSupabase, DEMO_USER, getLocalSessions } from "../../lib/supabase";
 import { getUser } from "../../lib/auth";
+import { subscribeToRealtime } from "../../lib/realtimeClient";
 
 const FALLBACK_ROM = [
   { date: "May 8", achieved: 45 }, { date: "May 9", achieved: 48 },
@@ -141,6 +142,19 @@ export default function DashboardPage() {
   const [recentSessions, setRecentSessions] = useState<{ d: string; e: string; a: string; r: string; s: string; badge: string }[]>([]);
   const [stats, setStats] = useState({ sessions: 0, bestAngle: 0, week: 3, pain: -1 });
   const [patientName, setPatientName] = useState("");
+  const [prescriptions, setPrescriptions] = useState<Array<{
+    id: string;
+    exercise_name: string;
+    exercise_key: string;
+    target_angle: number;
+    target_reps: number;
+    sets: number;
+    frequency: string;
+  }>>([]);
+  const [hasUploadedReport, setHasUploadedReport] = useState(false);
+  const [quickMood, setQuickMood] = useState<"Great" | "Okay" | "Low">("Okay");
+  const [savingCheckin, setSavingCheckin] = useState(false);
+  const [checkinSavedMsg, setCheckinSavedMsg] = useState("");
 
   useEffect(() => {
     setMounted(true);
@@ -165,19 +179,54 @@ export default function DashboardPage() {
           }
         } catch { /* ignore */ }
 
-        const sb = await getBrowserSupabase();
-        let dbSessions = null;
+        const uid = localUser?.id || DEMO_USER;
+        let dbSessions: Array<{ started_at: string; exercise_name: string; achieved_angle: number; correct_reps: number; rep_count: number; status: string }> | null = null;
+        try {
+          const [sessRes, chkRes, rxRes, repRes] = await Promise.all([
+            fetch(`/api/sessions?userId=${uid}`),
+            fetch(`/api/checkins?userId=${uid}`),
+            fetch(`/api/prescriptions?patientId=${uid}`),
+            fetch(`/api/reports?userId=${uid}`),
+          ]);
+          if (sessRes.ok) {
+            const sessData = await sessRes.json();
+            if (sessData.success && sessData.sessions?.length > 0) {
+              dbSessions = sessData.sessions;
+            }
+          }
+          if (chkRes.ok) {
+            const chkData = await chkRes.json();
+            if (chkData.success && chkData.checkins?.length > 0) {
+              localCheckinPain = chkData.checkins[0].pain_score;
+            }
+          }
+          if (rxRes.ok) {
+            const rxData = await rxRes.json();
+            if (rxData.success && Array.isArray(rxData.prescriptions)) {
+              setPrescriptions(rxData.prescriptions);
+            }
+          }
+          if (repRes.ok) {
+            const repData = await repRes.json();
+            if (repData.success && Array.isArray(repData.reports) && repData.reports.length > 0) {
+              setHasUploadedReport(true);
+            }
+          }
+        } catch (apiErr) {
+          console.warn("API sessions fetch failed:", apiErr);
+        }
 
-        if (sb) {
+        const sb = await getBrowserSupabase();
+        if (sb && !dbSessions) {
           try {
             const [{ data: sessData }, { data: profile }, { data: checkin }] = await Promise.all([
               sb.from("exercise_sessions")
                 .select("started_at, exercise_name, achieved_angle, correct_reps, rep_count, status")
-                .eq("user_id", localUser?.id || DEMO_USER)
+                .eq("user_id", uid)
                 .order("started_at", { ascending: false })
                 .limit(20),
-              sb.from("patient_profiles").select("full_name, current_week").eq("user_id", localUser?.id || DEMO_USER).single(),
-              sb.from("daily_checkins").select("pain_score").eq("user_id", localUser?.id || DEMO_USER).order("created_at", { ascending: false }).limit(1).single(),
+              sb.from("patient_profiles").select("full_name, current_week").eq("user_id", uid).single(),
+              sb.from("daily_checkins").select("pain_score").eq("user_id", uid).order("created_at", { ascending: false }).limit(1).single(),
             ]);
 
             if (profile && !localUser) {
@@ -187,7 +236,9 @@ export default function DashboardPage() {
             if (checkin && typeof checkin.pain_score === "number") {
               localCheckinPain = checkin.pain_score;
             }
-            dbSessions = sessData;
+            if (sessData && sessData.length > 0) {
+              dbSessions = sessData;
+            }
           } catch {
             // Supabase query error - fallback to local
           }
@@ -260,12 +311,46 @@ export default function DashboardPage() {
     const onSessionCompleted = () => load();
     window.addEventListener("session-completed", onSessionCompleted);
 
+    const unsubRealtime = subscribeToRealtime(
+      ["session", "checkin", "prescription", "report"],
+      () => load()
+    );
+
     return () => {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("session-completed", onSessionCompleted);
+      unsubRealtime();
     };
   }, []);
+
+  async function handleQuickCheckin() {
+    if (savingCheckin) return;
+    setSavingCheckin(true);
+    setCheckinSavedMsg("");
+    try {
+      const res = await fetch("/api/checkins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pain_score: painScore,
+          swelling: painScore >= 7 ? "Moderate" : "Mild",
+          mood: quickMood,
+          slept_well: true,
+          notes: "Quick dashboard check-in",
+        }),
+      });
+      if (res.ok) {
+        setStats((prev) => ({ ...prev, pain: painScore }));
+        setCheckinSavedMsg("Saved ✓");
+        setTimeout(() => setCheckinSavedMsg(""), 2500);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setSavingCheckin(false);
+    }
+  }
 
   if (!mounted) return null;
 
@@ -366,58 +451,95 @@ export default function DashboardPage() {
           boxShadow: "var(--shadow-card)",
           position: "relative", overflow: "hidden",
         }}>
-          <h3 style={{ fontFamily: "var(--font-display)", fontSize: 16, fontWeight: 700, color: "var(--text-1)", marginBottom: 16 }}>
-            Your Plan Today
-          </h3>
-
-          {/* Locked overlay */}
-          <div style={{
-            position: "absolute", inset: 0, zIndex: 10,
-            backdropFilter: "blur(6px)",
-            background: "rgba(255,255,255,0.75)",
-            display: "flex", flexDirection: "column",
-            alignItems: "center", justifyContent: "center",
-            padding: 24, textAlign: "center",
-            borderRadius: "var(--r-xl)",
-          }}>
-            <div style={{
-              width: 52, height: 52, borderRadius: "50%",
-              background: "var(--bg-subtle)", border: "1px solid var(--border)",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              fontSize: 22, marginBottom: 14,
-            }}>📋</div>
-            <p style={{ fontSize: 14, color: "var(--text-2)", marginBottom: 16, lineHeight: 1.6 }}>
-              Upload your medical report to see your personalized exercises.
-            </p>
-            <Link href="/reports" className="btn-primary" style={{ padding: "10px 22px", fontSize: 13 }}>
-              Upload Report
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+            <h3 style={{ fontFamily: "var(--font-display)", fontSize: 16, fontWeight: 700, color: "var(--text-1)" }}>
+              Your Plan Today
+            </h3>
+            <Link href="/session" style={{ fontSize: 12, color: "var(--primary)", textDecoration: "none", fontWeight: 600 }}>
+              All exercises →
             </Link>
           </div>
 
-          {/* Blurred placeholder rows */}
-          <div style={{ opacity: 0.25, filter: "blur(3px)", pointerEvents: "none", display: "flex", flexDirection: "column", gap: 10 }}>
-            {[1, 2, 3].map(i => (
-              <div key={i} style={{
-                background: "var(--bg-subtle)", border: "1px solid var(--border)",
-                borderRadius: "var(--r-md)", padding: "14px 16px",
-                display: "flex", justifyContent: "space-between", alignItems: "center",
-              }}>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 14, color: "var(--text-1)", marginBottom: 4 }}>Seated Knee Flexion</div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <span className="badge badge-green" style={{ fontSize: 11 }}>Target: 90°</span>
-                    <span style={{ fontSize: 11, color: "var(--text-3)" }}>3 mins</span>
+          {prescriptions.length > 0 || hasUploadedReport ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {(prescriptions.length > 0 ? prescriptions : [
+                { id: "default-1", exercise_name: "Seated Knee Flexion", exercise_key: "knee-flexion", target_angle: 90, target_reps: 10, sets: 3, frequency: "Daily" },
+                { id: "default-2", exercise_name: "Heel Slides", exercise_key: "heel-slides", target_angle: 90, target_reps: 10, sets: 3, frequency: "2x daily" },
+              ]).slice(0, 4).map((rx) => (
+                <Link
+                  key={rx.id}
+                  href={`/session/${rx.exercise_key || "knee-flexion"}`}
+                  style={{
+                    background: "var(--bg-subtle)", border: "1px solid var(--border)",
+                    borderRadius: "var(--r-md)", padding: "14px 16px",
+                    display: "flex", justifyContent: "space-between", alignItems: "center",
+                    textDecoration: "none", transition: "all 0.15s",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "var(--text-1)", marginBottom: 4 }}>
+                      {rx.exercise_name}
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <span className="badge badge-green" style={{ fontSize: 11 }}>Target: {rx.target_angle}°</span>
+                      <span style={{ fontSize: 11, color: "var(--text-3)" }}>
+                        {rx.sets} × {rx.target_reps} reps · {rx.frequency}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                  <div style={{
+                    width: 34, height: 34, borderRadius: "50%",
+                    background: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center",
+                    flexShrink: 0,
+                  }}>
+                    <PlayCircle style={{ width: 17, height: 17, color: "#fff" }} />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div style={{
+                position: "absolute", inset: 0, zIndex: 10,
+                backdropFilter: "blur(6px)",
+                background: "rgba(255,255,255,0.75)",
+                display: "flex", flexDirection: "column",
+                alignItems: "center", justifyContent: "center",
+                padding: 24, textAlign: "center",
+                borderRadius: "var(--r-xl)",
+              }}>
                 <div style={{
-                  width: 32, height: 32, borderRadius: "50%",
-                  background: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center",
-                }}>
-                  <PlayCircle style={{ width: 16, height: 16, color: "#fff" }} />
-                </div>
+                  width: 52, height: 52, borderRadius: "50%",
+                  background: "var(--bg-subtle)", border: "1px solid var(--border)",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  fontSize: 22, marginBottom: 14,
+                }}>📋</div>
+                <p style={{ fontSize: 14, color: "var(--text-2)", marginBottom: 16, lineHeight: 1.6 }}>
+                  Upload your medical report to see your personalized exercises.
+                </p>
+                <Link href="/reports" className="btn-primary" style={{ padding: "10px 22px", fontSize: 13 }}>
+                  Upload Report
+                </Link>
               </div>
-            ))}
-          </div>
+              <div style={{ opacity: 0.25, filter: "blur(3px)", pointerEvents: "none", display: "flex", flexDirection: "column", gap: 10 }}>
+                {[1, 2, 3].map(i => (
+                  <div key={i} style={{
+                    background: "var(--bg-subtle)", border: "1px solid var(--border)",
+                    borderRadius: "var(--r-md)", padding: "14px 16px",
+                    display: "flex", justifyContent: "space-between", alignItems: "center",
+                  }}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 14, color: "var(--text-1)", marginBottom: 4 }}>Seated Knee Flexion</div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <span className="badge badge-green" style={{ fontSize: 11 }}>Target: 90°</span>
+                        <span style={{ fontSize: 11, color: "var(--text-3)" }}>3 mins</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </section>
 
@@ -517,27 +639,41 @@ export default function DashboardPage() {
               <label style={{ display: "block", fontSize: 13, color: "var(--text-2)", marginBottom: 10 }}>Mood</label>
               <div style={{ display: "flex", gap: 8 }}>
                 {[
-                  { icon: <Smile style={{ width: 20, height: 20 }} />, color: "var(--accent)" },
-                  { icon: <Meh  style={{ width: 20, height: 20 }} />, color: "var(--primary)", active: true },
-                  { icon: <Frown style={{ width: 20, height: 20 }} />, color: "var(--danger)" },
-                ].map((btn, i) => (
-                  <button key={i} style={{
-                    flex: 1, padding: "10px 0",
-                    background: btn.active ? "var(--primary-light)" : "var(--bg-input)",
-                    border: `1px solid ${btn.active ? "var(--primary)" : "var(--border)"}`,
-                    borderRadius: "var(--r-sm)",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    color: btn.color, cursor: "pointer", transition: "all 0.15s",
-                  }}>
-                    {btn.icon}
-                  </button>
-                ))}
+                  { key: "Great" as const, icon: <Smile style={{ width: 20, height: 20 }} />, color: "var(--accent)" },
+                  { key: "Okay" as const, icon: <Meh  style={{ width: 20, height: 20 }} />, color: "var(--primary)" },
+                  { key: "Low" as const, icon: <Frown style={{ width: 20, height: 20 }} />, color: "var(--danger)" },
+                ].map((btn) => {
+                  const active = quickMood === btn.key;
+                  return (
+                    <button
+                      key={btn.key}
+                      type="button"
+                      onClick={() => setQuickMood(btn.key)}
+                      style={{
+                        flex: 1, padding: "10px 0",
+                        background: active ? "var(--primary-light)" : "var(--bg-input)",
+                        border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`,
+                        borderRadius: "var(--r-sm)",
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        color: btn.color, cursor: "pointer", transition: "all 0.15s",
+                      }}
+                    >
+                      {btn.icon}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
-          <button className="btn-primary" style={{ width: "100%", padding: "12px", fontSize: 14 }}>
-            Save Check-in
+          <button
+            type="button"
+            onClick={handleQuickCheckin}
+            disabled={savingCheckin}
+            className="btn-primary"
+            style={{ width: "100%", padding: "12px", fontSize: 14 }}
+          >
+            {savingCheckin ? "Saving..." : checkinSavedMsg || "Save Check-in"}
           </button>
         </div>
       </section>

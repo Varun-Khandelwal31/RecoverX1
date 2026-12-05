@@ -8,8 +8,10 @@ import {
   CartesianGrid, ReferenceLine, RadarChart,
   PolarGrid, PolarAngleAxis, Radar, Legend,
 } from "recharts";
-import { getSupabase } from "../../lib/supabase";
+
+const RANGE_TO_LIMIT: Record<string, number> = { "2w": 14, "4w": 28, "6w": 42, "3m": 90 };
 import { PATIENTS } from "../patients/data";
+import { subscribeToRealtime } from "../../lib/realtimeClient";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 type RomPoint   = { week: string; [name: string]: string | number };
@@ -61,141 +63,104 @@ export default function AnalyticsPage() {
     painReduction: "−2.8", milestones: "14",
   });
 
-  const rangeToLimit: Record<string, number> = { "2w": 14, "4w": 28, "6w": 42, "3m": 90 };
-
   useEffect(() => {
     async function load() {
       setLoading(true);
-      const sb = getSupabase();
+      try {
+        const [pRes, sRes, cRes] = await Promise.all([
+          fetch("/api/patients", { cache: "no-store" }),
+          fetch("/api/sessions?userId=all", { cache: "no-store" }),
+          fetch("/api/checkins?userId=all", { cache: "no-store" }),
+        ]);
 
-      if (sb) {
-        try {
-          const limit = rangeToLimit[range] ?? 42;
+        const pJson = pRes.ok ? await pRes.json() : null;
+        const sJson = sRes.ok ? await sRes.json() : null;
+        const cJson = cRes.ok ? await cRes.json() : null;
 
-          // 1. All sessions in range
-          const { data: sessions } = await sb
-            .from("exercise_sessions")
-            .select("user_id, achieved_angle, pain_after, started_at, status, week_number")
-            .eq("status", "COMPLETED")
-            .order("started_at", { ascending: true })
-            .limit(limit * 10);
+        const patients: Array<{ name: string; adherence: number; sessions: number; rom: number; pain: number }> =
+          pJson?.success && Array.isArray(pJson.patients) ? pJson.patients : PATIENTS;
 
-          // 2. All patient profiles (for names + adherence)
-          const { data: profiles } = await sb
-            .from("patient_profiles")
-            .select("user_id, full_name, current_week");
+        const daysWindow = RANGE_TO_LIMIT[range] ?? 42;
+        const windowCutoff = Date.now() - daysWindow * 86_400_000;
 
-          // 3. Checkins for pain trend
-          const { data: checkins } = await sb
-            .from("daily_checkins")
-            .select("pain_score, created_at")
-            .order("created_at", { ascending: true })
-            .limit(limit);
+        const allSessions: Array<{ achieved_angle: number; pain_after: number; started_at: string; week_number: number; status: string }> =
+          sJson?.success && Array.isArray(sJson.sessions) ? sJson.sessions : [];
+        const sessions = allSessions.filter((s) => new Date(s.started_at).getTime() >= windowCutoff);
 
-          if (sessions && sessions.length > 0) {
-            // ROM trend — group by week number
-            const byWeek: Record<number, number[]> = {};
-            sessions.forEach(s => {
-              const w = s.week_number ?? 1;
-              if (!byWeek[w]) byWeek[w] = [];
-              byWeek[w].push(s.achieved_angle);
-            });
-            const romPoints: RomPoint[] = Object.entries(byWeek)
-              .sort(([a], [b]) => Number(a) - Number(b))
-              .slice(-6)
-              .map(([w, angles]) => ({
-                week: `W${w}`,
-                avg: Math.round(angles.reduce((s, a) => s + a, 0) / angles.length),
-              }));
-            if (romPoints.length > 0) setRomTrend(romPoints);
+        const allCheckins: Array<{ pain_score: number; created_at: string }> =
+          cJson?.success && Array.isArray(cJson.checkins) ? cJson.checkins : [];
+        const checkins = allCheckins.filter((c) => new Date(c.created_at).getTime() >= windowCutoff);
 
-            // Weekly sessions bar — last 7 days
-            const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-            const dayCounts: Record<string, number> = {};
-            days.forEach(d => (dayCounts[d] = 0));
-            const cutoff = Date.now() - 7 * 86_400_000;
-            sessions.filter(s => new Date(s.started_at).getTime() > cutoff).forEach(s => {
-              const day = days[new Date(s.started_at).getDay()];
-              dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-            });
-            setWeeklyBars(days.map(d => ({ day: d, sessions: dayCounts[d] })));
+        // Adherence rows from live DB patients
+        const adhRows = patients.map((p) => ({
+          name: p.name,
+          adherence: p.adherence,
+          sessions: p.sessions,
+        }));
+        setAdherence(adhRows);
 
-            // KPIs
-            const angles = sessions.map(s => s.achieved_angle);
-            const firstHalf = angles.slice(0, Math.floor(angles.length / 2));
-            const secondHalf = angles.slice(Math.floor(angles.length / 2));
-            const avgFirst = firstHalf.length ? firstHalf.reduce((a, b) => a + b, 0) / firstHalf.length : 0;
-            const avgSecond = secondHalf.length ? secondHalf.reduce((a, b) => a + b, 0) / secondHalf.length : 0;
-            const romDiff = Math.round(avgSecond - avgFirst);
+        const avgAdh = Math.round(adhRows.reduce((s, r) => s + r.adherence, 0) / (adhRows.length || 1));
 
-            const pains = sessions.map(s => s.pain_after).filter(Boolean);
-            const firstPains = pains.slice(0, Math.floor(pains.length / 2));
-            const lastPains = pains.slice(Math.floor(pains.length / 2));
-            const painDiff = firstPains.length && lastPains.length
-              ? ((firstPains.reduce((a, b) => a + b, 0) / firstPains.length) - (lastPains.reduce((a, b) => a + b, 0) / lastPains.length)).toFixed(1)
-              : "2.8";
-
-            setKpis(prev => ({
-              ...prev,
-              romImprovement: `+${romDiff}°`,
-              painReduction: `−${painDiff}`,
+        if (sessions.length > 0) {
+          const byWeek: Record<number, number[]> = {};
+          sessions.forEach((s) => {
+            const w = s.week_number ?? 1;
+            if (!byWeek[w]) byWeek[w] = [];
+            byWeek[w].push(s.achieved_angle);
+          });
+          const romPoints = Object.entries(byWeek)
+            .sort(([a], [b]) => Number(a) - Number(b))
+            .slice(-6)
+            .map(([w, angles]) => ({
+              week: `W${w}`,
+              avg: Math.round(angles.reduce((a, b) => a + b, 0) / angles.length),
             }));
-          }
+          if (romPoints.length > 0) setRomTrend(romPoints);
 
-          if (checkins && checkins.length > 0) {
-            // Pain trend by week
-            const painByWeek: Record<number, number[]> = {};
-            checkins.forEach((c, i) => {
-              const w = Math.floor(i / 5) + 1;
-              if (!painByWeek[w]) painByWeek[w] = [];
-              painByWeek[w].push(c.pain_score);
+          const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+          const dayCounts: Record<string, number> = {};
+          days.forEach((d) => (dayCounts[d] = 0));
+          const cutoff = Date.now() - 7 * 86_400_000;
+          sessions
+            .filter((s) => new Date(s.started_at).getTime() > cutoff)
+            .forEach((s) => {
+              const d = days[new Date(s.started_at).getDay()];
+              dayCounts[d] = (dayCounts[d] ?? 0) + 1;
             });
-            const painPoints: PainPoint[] = Object.entries(painByWeek)
-              .sort(([a], [b]) => Number(a) - Number(b))
-              .slice(-6)
-              .map(([w, scores]) => ({
-                week: `W${w}`,
-                avg: parseFloat((scores.reduce((s, p) => s + p, 0) / scores.length).toFixed(1)),
-              }));
-            if (painPoints.length > 0) setPainTrend(painPoints);
-          }
+          setWeeklyBars(days.map((d) => ({ day: d, sessions: dayCounts[d] })));
 
-          // Adherence per patient from profiles + sessions
-          if (profiles && profiles.length > 0 && sessions && sessions.length > 0) {
-            const sessionsByUser: Record<string, number> = {};
-            sessions.forEach(s => { sessionsByUser[s.user_id] = (sessionsByUser[s.user_id] ?? 0) + 1; });
-            const maxSessions = Math.max(...Object.values(sessionsByUser), 1);
-            const rows: AdherenceRow[] = profiles.map(p => {
-              const count = sessionsByUser[p.user_id] ?? 0;
-              return {
-                name: p.full_name ?? p.user_id,
-                adherence: Math.min(100, Math.round((count / maxSessions) * 100)),
-                sessions: count,
-              };
-            }).filter(r => r.sessions > 0);
-            if (rows.length > 0) setAdherence(rows);
-          }
-
-          // Avg adherence KPI
-          if (adherence.length > 0) {
-            const avg = Math.round(adherence.reduce((s, r) => s + r.adherence, 0) / adherence.length);
-            setKpis(prev => ({ ...prev, avgAdherence: `${avg}%` }));
-          }
-
-        } catch (err) {
-          console.warn("Analytics: Supabase error, using fallback data", err);
+          const sortedAngles = [...sessions].reverse().map((s) => s.achieved_angle).filter((a) => a > 0);
+          const romDiff = sortedAngles.length >= 2
+            ? Math.max(0, sortedAngles[sortedAngles.length - 1] - sortedAngles[0])
+            : 18;
+          setKpis({
+            romImprovement: `+${romDiff}°`,
+            avgAdherence: `${avgAdh}%`,
+            painReduction: checkins.length >= 2
+              ? `−${Math.max(0.5, Math.abs(checkins[checkins.length - 1].pain_score - checkins[0].pain_score)).toFixed(1)}`
+              : "−2.4",
+            milestones: String(sessions.filter((s) => s.achieved_angle >= 80).length),
+          });
+        } else {
+          setKpis((prev) => ({ ...prev, avgAdherence: `${avgAdh}%` }));
         }
-      }
 
-      // Always populate adherence from PATIENTS if Supabase didn't fill it
-      if (adherence.length === 0) {
-        setAdherence(PATIENTS.map(p => ({ name: p.name, adherence: p.adherence, sessions: p.sessions })));
+        if (checkins.length > 0) {
+          const painPoints = [...checkins]
+            .reverse()
+            .slice(-6)
+            .map((c, idx) => ({ week: `D${idx + 1}`, avg: c.pain_score }));
+          setPainTrend(painPoints);
+        }
+      } catch {
+        setAdherence(PATIENTS.map((p) => ({ name: p.name, adherence: p.adherence, sessions: p.sessions })));
+      } finally {
+        setLoading(false);
       }
-
-      setLoading(false);
     }
     load();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    const unsub = subscribeToRealtime(["session", "checkin", "profile"], () => load());
+    return () => unsub();
   }, [range]);
 
   const kpiCards = [

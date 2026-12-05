@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { Send } from "lucide-react";
 import { getGeminiApiKey } from "../../lib/supabase";
 
@@ -83,13 +82,29 @@ export default function FAQPage() {
   const chatRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed?.surgeryType) setActiveReport(parsed);
-      }
-    } catch { /* ignore */ }
+    fetch("/api/reports")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && Array.isArray(d.reports) && d.reports.length > 0) {
+          const r = d.reports[0];
+          setActiveReport({
+            surgeryType: r.surgery_type,
+            surgeryDate: r.surgery_date,
+            operatedSide: r.operated_side,
+            prescribedExercises: r.prescribed_exercises,
+            restrictions: r.restrictions,
+            redFlags: r.red_flags,
+            allowedROM: r.allowed_rom,
+          });
+          return;
+        }
+        const saved = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed?.surgeryType) setActiveReport(parsed);
+        }
+      })
+      .catch(() => { /* ignore */ });
   }, []);
 
   useEffect(() => {
@@ -114,23 +129,28 @@ export default function FAQPage() {
        Allowed ROM: ${data.allowedROM?.min || 0}°–${data.allowedROM?.max || 90}°`;
 
     let text = fallbackAnswer(trimmed);
-    const apiKey = getGeminiApiKey();
+    const clientApiKey = getGeminiApiKey();
 
-    if (apiKey) {
-      try {
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-        const prompt = `You are RecoverX's AI recovery assistant. ${reportContext}
+    try {
+      const prompt = `You are RecoverX's AI recovery assistant. ${reportContext}
 Answer this patient's question: "${trimmed}"
 
 Rules: Under 80 words. Warm, clear, reassuring. Reference their specific report if available.
 Never diagnose or invent new exercises. If question is outside your scope, say so kindly.
 Do NOT add a disclaimer at the end (it will be added automatically).`;
-        const result = await model.generateContent(prompt);
-        text = result.response.text().trim().replace(/[*_"]/g, "");
-      } catch (error) {
-        console.warn("Gemini FAQ answer skipped:", error);
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, clientApiKey }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.text) {
+          text = json.text.replace(/[*_"]/g, "");
+        }
       }
+    } catch (error) {
+      console.warn("AI FAQ answer skipped:", error);
     }
 
     setMessages((prev) => [...prev, { role: "ai", text, time: Date.now() }]);

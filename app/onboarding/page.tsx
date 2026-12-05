@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { getUser, updateUser } from "../lib/auth";
+import { getUser, updateProfileOnServer, updateUser } from "../lib/auth";
 
 const surgeryTypes = [
   "ACL Reconstruction",
@@ -45,22 +45,36 @@ export default function OnboardingPage() {
     }
   }, [router]);
 
-  const handleComplete = (e: React.FormEvent) => {
+  const [formError, setFormError] = useState("");
+
+  const handleComplete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!surgeryType || !surgeryDate || !side) {
-      alert("Please fill in the required fields");
+      setFormError("Please select your surgery type, date, and affected side.");
       return;
     }
-    
-    // Save details to the localStorage profile
-    updateUser({
+    setFormError("");
+
+    const patch = {
       surgeryType,
       surgeryDate,
       side,
       week,
       surgeon,
-      hospital
-    });
+      hospital,
+      emergencyName: contactName || undefined,
+      emergencyPhone: contactPhone || undefined,
+    };
+
+    updateUser(patch);
+    await updateProfileOnServer(patch);
+    if (contactName && contactPhone) {
+      fetch("/api/emergency", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: contactName, phone: contactPhone }),
+      }).catch(() => {});
+    }
 
     router.push("/dashboard");
   };
@@ -96,6 +110,11 @@ export default function OnboardingPage() {
 
         {/* Form Card */}
         <div className="card p-8 md:p-12 border border-[var(--border)]">
+          {formError && (
+            <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-500">
+              {formError}
+            </div>
+          )}
           <form onSubmit={handleComplete} className="space-y-10">
             
             {/* Surgery Type Selection */}

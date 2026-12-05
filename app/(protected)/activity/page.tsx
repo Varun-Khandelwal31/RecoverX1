@@ -8,6 +8,7 @@ import {
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { getBrowserSupabase, DEMO_USER } from "../../lib/supabase";
 import { getUser } from "../../lib/auth";
+import { subscribeToRealtime } from "../../lib/realtimeClient";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 type Session = {
@@ -164,6 +165,62 @@ export default function ActivityPage() {
     async function load() {
       setLoading(true);
       try {
+        const uid = user?.id || DEMO_USER;
+        const [apiSessRes, apiChkRes] = await Promise.all([
+          fetch(`/api/sessions?userId=${uid}`),
+          fetch(`/api/checkins?userId=${uid}`),
+        ]);
+
+        let loadedFromApi = false;
+        if (apiSessRes.ok) {
+          const sJson = await apiSessRes.json();
+          if (sJson.success && Array.isArray(sJson.sessions) && sJson.sessions.length > 0) {
+            loadedFromApi = true;
+            const chronological = [...sJson.sessions].reverse();
+            setSessions(
+              chronological.map((s: Record<string, unknown>, i: number) => ({
+                id: Number(s.id ?? i + 1),
+                started_at: String(s.started_at || new Date().toISOString()),
+                ended_at: s.ended_at ? String(s.ended_at) : undefined,
+                exercise_name: String(s.exercise_name || "Exercise"),
+                duration_seconds: Number(s.duration_seconds ?? 300),
+                achieved_angle: Number(s.achieved_angle ?? 0),
+                target_angle: Number(s.target_angle ?? 90),
+                rep_count: Number(s.rep_count ?? 10),
+                correct_reps: Number(s.correct_reps ?? 10),
+                pain_before: Number(s.pain_before ?? 2),
+                pain_after: Number(s.pain_after ?? 2),
+                status: (s.status === "ABANDONED" ? "ABANDONED" : "COMPLETED") as "COMPLETED" | "ABANDONED",
+                week: Number(s.week_number ?? Math.floor(i / 5) + 1),
+                angle_log: Array.isArray(s.angle_log) ? (s.angle_log as { t: number; a: number }[]) : [],
+                feedback_log: Array.isArray(s.feedback_log) ? (s.feedback_log as { text: string; type: string; t: number }[]) : [],
+                notes: String(s.notes ?? ""),
+              }))
+            );
+          }
+        }
+
+        if (apiChkRes.ok) {
+          const cJson = await apiChkRes.json();
+          if (cJson.success && Array.isArray(cJson.checkins) && cJson.checkins.length > 0) {
+            setCheckins(
+              [...cJson.checkins]
+                .reverse()
+                .map((c: { created_at: string; pain_score: number }) => ({
+                  date: c.created_at,
+                  pain: c.pain_score,
+                }))
+            );
+          } else {
+            setCheckins(FALLBACK_CHECKINS);
+          }
+        }
+
+        if (loadedFromApi) {
+          setLoading(false);
+          return;
+        }
+
         const sb = await getBrowserSupabase();
         if (sb) {
           const [{ data: sessData }, { data: checkinData }] = await Promise.all([
@@ -264,6 +321,8 @@ export default function ActivityPage() {
       }
     }
     load();
+    const unsub = subscribeToRealtime(["session", "checkin"], () => load());
+    return () => unsub();
   }, []);
 
   const completed = sessions.filter(s => s.status === "COMPLETED");

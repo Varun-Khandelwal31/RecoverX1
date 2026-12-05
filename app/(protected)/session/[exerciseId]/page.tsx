@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import type { PoseLandmarker } from "@mediapipe/tasks-vision";
 import { ArrowLeft, CameraOff, ShieldAlert, Volume2, X, Sparkles, CheckCircle2 } from "lucide-react";
 
@@ -22,6 +21,7 @@ import {
   roundAngle,
   shouldEmitDisplayAngle,
 } from "../../../lib/poseSmoothing";
+import { VoiceCoach, SpeechUtteranceEvent } from "../../../lib/voiceCoach";
 
 type CameraState = "starting" | "ready" | "denied" | "error";
 type PoseState = "loading" | "ready" | "error";
@@ -67,8 +67,6 @@ const poseConnections = [
   [23, 25], [25, 27], [27, 29], [29, 31], [27, 31],
   [24, 26], [26, 28], [28, 30], [30, 32], [28, 32],
 ];
-
-const FEEDBACK_INTERVAL = 3500;
 
 function formatTime(ms: number) {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -147,12 +145,13 @@ export default function LiveSessionPage() {
   const angleLogRef = useRef<AngleLog[]>([]);
   const feedbackMessagesRef = useRef<FeedbackMessage[]>([]);
   const lastAngleLogTime = useRef(0);
-  const lastFeedbackTime = useRef(0);
-  const isSpeakingRef = useRef(false);
-  const landmarkSmootherRef = useRef(new LandmarkSmoother(0.35, 0.002));
-  const angleSmootherRef = useRef(new EmaSmoother(0.28, 0.75));
+  const landmarkSmootherRef = useRef(new LandmarkSmoother(0.8, 0.008));
+  const angleSmootherRef = useRef(new EmaSmoother(0.6));
   const sideTrackerRef = useRef(new SideTracker());
   const repCounterRef = useRef(new RepCounter(config.targetAngle, exerciseId));
+  const voiceCoachRef = useRef<VoiceCoach>(
+    new VoiceCoach(exerciseId, config.name, config.targetAngle, config.targetReps)
+  );
   const lastDisplayEmitRef = useRef({ time: 0, value: 0 });
   const sessionStartRef = useRef(Date.now());
   const poseDetectedRef = useRef(true);
@@ -169,6 +168,8 @@ export default function LiveSessionPage() {
   const [elapsed, setElapsed] = useState(0);
   const [sessionPain, setSessionPain] = useState(2);
   const [painAfter, setPainAfter] = useState(2);
+  const [isEstimatedKinematics, setIsEstimatedKinematics] = useState(false);
+  const [liveCoachCaption, setLiveCoachCaption] = useState<string>("Camera active. Move smoothly into your start position.");
   const [clinicalSummary, setClinicalSummary] = useState<string>("");
   const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
   const [feedbackMessages, setFeedbackMessages] = useState<FeedbackMessage[]>([
@@ -188,7 +189,8 @@ export default function LiveSessionPage() {
 
   useEffect(() => {
     repCounterRef.current.configure(config.targetAngle, exerciseId);
-  }, [config.targetAngle, exerciseId]);
+    voiceCoachRef.current.configure(exerciseId, config.name, config.targetAngle, config.targetReps);
+  }, [config.targetAngle, config.name, config.targetReps, exerciseId]);
 
   const angleDeviation = Math.abs(config.targetAngle - currentAngle);
   const tone = getAngleTone(angleDeviation);
@@ -215,6 +217,13 @@ export default function LiveSessionPage() {
     setFeedbackMessages((prev) => [...prev.slice(-19), { text, type, t: Date.now() - sessionStartRef.current }]);
   }, []);
 
+  const onSpeechEvent = useCallback((event: SpeechUtteranceEvent) => {
+    addFeedbackMessage(event.text, event.type);
+    setLiveCoachCaption(event.text);
+    setIsSpeaking(true);
+    setTimeout(() => setIsSpeaking(false), 3500);
+  }, [addFeedbackMessage]);
+
   useEffect(() => {
     feedbackMessagesRef.current = feedbackMessages;
     feedbackLogRef.current?.scrollTo({ top: feedbackLogRef.current.scrollHeight, behavior: "smooth" });
@@ -231,144 +240,9 @@ export default function LiveSessionPage() {
     if (sessionPain >= 7) {
       setShowPainAlert(true);
       createNotification("PAIN_ALERT", "High pain reported", `Live session pain score: ${sessionPain}/10`, "/session");
-      addFeedbackMessage("Pain is high. Pause and consider ending the session.", "danger");
+      voiceCoachRef.current.speak("safety", {}, onSpeechEvent);
     }
-  }, [addFeedbackMessage, sessionPain]);
-
-  const speakInstantCoach = useCallback(
-    (
-      type: "intro" | "target_reached" | "rep_completed" | "guidance" | "safety",
-      angle?: number,
-      repNumber?: number,
-    ) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      const synth = window.speechSynthesis;
-
-      // Check if already speaking - avoid cutting off words or stuttering
-      if ((synth.speaking || isSpeakingRef.current) && type !== "safety") {
-        return;
-      }
-
-      // Only emergency safety alerts can interrupt
-      if (type === "safety") {
-        synth.cancel();
-      }
-
-      let text = "";
-      let feedbackType: FeedbackType = "encouragement";
-
-      if (type === "intro") {
-        text = `Starting ${config.name}. Target angle is ${config.targetAngle} degrees. Begin when you're ready.`;
-        feedbackType = "encouragement";
-      } else if (type === "target_reached") {
-        const phrases = [
-          `Target reached! Hold steady.`,
-          `Right at ${config.targetAngle} degrees, hold it.`,
-          `Target achieved! Excellent control.`,
-          `Perfect angle. Hold for a moment.`,
-        ];
-        text = phrases[Math.floor(Math.random() * phrases.length)];
-        feedbackType = "encouragement";
-      } else if (type === "rep_completed") {
-        const rep = repNumber ?? (repCountRef.current + 1);
-        if (rep === Math.floor(config.targetReps / 2)) {
-          text = `Halfway there! ${rep} reps down, form looks fantastic.`;
-        } else if (rep >= config.targetReps) {
-          text = `Set complete! All ${config.targetReps} reps finished. Outstanding work!`;
-        } else {
-          const phrases = [
-            `Rep ${rep} complete, great form.`,
-            `Rep ${rep} done, smooth return.`,
-            `Nice repetition ${rep}, keep that rhythm.`,
-            `Rep ${rep} counted, looking strong.`,
-          ];
-          text = phrases[(rep - 1) % phrases.length];
-        }
-        feedbackType = "encouragement";
-      } else if (type === "guidance") {
-        if (angle === undefined) return;
-        const deviation = config.targetAngle - angle;
-        if (Math.abs(deviation) <= 8) {
-          text = "Nice control. Keep breathing.";
-          feedbackType = "encouragement";
-        } else if (deviation > 0) {
-          text = "Gently bend a little further.";
-          feedbackType = "correction";
-        } else {
-          text = "Ease back slightly toward the target.";
-          feedbackType = "correction";
-        }
-      } else if (type === "safety") {
-        text = "Warning: ease back slowly. Do not push into pain.";
-        feedbackType = "danger";
-      }
-
-      if (!text) return;
-
-      addFeedbackMessage(text, feedbackType);
-
-      try {
-        const utterance = new SpeechSynthesisUtterance(text);
-        const voices = synth.getVoices();
-        if (voices && voices.length > 0) {
-          const preferred = [
-            "Samantha", "Ava", "Victoria", "Daniel", "Karen", "Alex",
-            "Google US English", "Google UK English Female",
-            "Microsoft Jenny", "Microsoft Aria", "Natural"
-          ];
-          let chosen = null;
-          for (const name of preferred) {
-            chosen = voices.find((v) => v.name.includes(name));
-            if (chosen) break;
-          }
-          if (!chosen) {
-            chosen = voices.find(
-              (v) =>
-                v.lang.startsWith("en") &&
-                !v.name.toLowerCase().includes("whisper") &&
-                !v.name.toLowerCase().includes("bells")
-            );
-          }
-          if (chosen) utterance.voice = chosen;
-        }
-
-        utterance.rate = 1.0;
-        utterance.pitch = 1.0;
-        utterance.volume = 1.0;
-
-        utterance.onstart = () => {
-          isSpeakingRef.current = true;
-          setIsSpeaking(true);
-        };
-        utterance.onend = () => {
-          isSpeakingRef.current = false;
-          setIsSpeaking(false);
-        };
-        utterance.onerror = () => {
-          isSpeakingRef.current = false;
-          setIsSpeaking(false);
-        };
-
-        synth.speak(utterance);
-      } catch (err) {
-        console.warn("Speech synthesis error:", err);
-        isSpeakingRef.current = false;
-        setIsSpeaking(false);
-      }
-    },
-    [config.name, config.targetAngle, config.targetReps, addFeedbackMessage],
-  );
-
-  const triggerFeedback = useCallback(
-    (angle: number) => {
-      const now = Date.now();
-      if (now - lastFeedbackTime.current < FEEDBACK_INTERVAL) return;
-      lastFeedbackTime.current = now;
-
-      speakInstantCoach("guidance", angle);
-    },
-    [speakInstantCoach],
-  );
+  }, [sessionPain, onSpeechEvent]);
 
   const drawFrame = useCallback(
     (smoothedLm: PoseLandmark[] | null) => {
@@ -376,11 +250,13 @@ export default function LiveSessionPage() {
       const canvas = canvasRef.current;
       if (!video || !canvas) return;
 
-      const videoWidth = video.videoWidth || 1280;
-      const videoHeight = video.videoHeight || 720;
-      if (canvas.width !== videoWidth || canvas.height !== videoHeight) {
-        canvas.width = videoWidth;
-        canvas.height = videoHeight;
+      const videoWidth = video.videoWidth;
+      const videoHeight = video.videoHeight;
+      if (videoWidth > 0 && videoHeight > 0) {
+        if (canvas.width !== videoWidth || canvas.height !== videoHeight) {
+          canvas.width = videoWidth;
+          canvas.height = videoHeight;
+        }
       }
 
       const ctx = canvas.getContext("2d");
@@ -396,7 +272,7 @@ export default function LiveSessionPage() {
 
       const vignette = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.7);
       vignette.addColorStop(0, "transparent");
-      vignette.addColorStop(1, "rgba(2,8,18,0.4)");
+      vignette.addColorStop(1, "rgba(2,8,18,0.35)");
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, w, h);
 
@@ -415,8 +291,9 @@ export default function LiveSessionPage() {
 
       const lm = smoothedLm;
 
-      ctx.strokeStyle = "rgba(255,255,255,0.4)";
-      ctx.lineWidth = 2;
+      // Draw skeleton connections
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = 2.5;
       poseConnections.forEach(([i, j]) => {
         const a = lm[i];
         const b = lm[j];
@@ -427,15 +304,16 @@ export default function LiveSessionPage() {
         ctx.stroke();
       });
 
+      // Draw joint nodes
       lm.forEach((point: PoseLandmark, i: number) => {
         const isKeyJoint = [11, 12, 23, 24, 25, 26, 27, 28].includes(i);
         ctx.beginPath();
-        ctx.arc((1 - point.x) * w, point.y * h, isKeyJoint ? 6 : 3.5, 0, Math.PI * 2);
+        ctx.arc((1 - point.x) * w, point.y * h, isKeyJoint ? 6.5 : 3.5, 0, Math.PI * 2);
         ctx.fillStyle = isKeyJoint ? "#0EA5E9" : "rgba(255,255,255,0.6)";
         ctx.fill();
         if (isKeyJoint) {
-          ctx.strokeStyle = "rgba(14,165,233,0.5)";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = "rgba(14,165,233,0.7)";
+          ctx.lineWidth = 3;
           ctx.stroke();
         }
       });
@@ -443,8 +321,20 @@ export default function LiveSessionPage() {
       const isStraightLeg = exerciseId.includes("straight-leg-raise");
       const hip = lm[currentSideRef.current === "RIGHT" ? 24 : 23];
       const knee = lm[currentSideRef.current === "RIGHT" ? 26 : 25];
-      const ankle = lm[currentSideRef.current === "RIGHT" ? 28 : 27];
+      let ankle = lm[currentSideRef.current === "RIGHT" ? 28 : 27];
       const shoulder = lm[currentSideRef.current === "RIGHT" ? 12 : 11];
+
+      // Handle partial leg visibility
+      if (!ankle && knee && hip) {
+        const femurDx = knee.x - hip.x;
+        const femurDy = knee.y - hip.y;
+        const femurLen = Math.sqrt(femurDx * femurDx + femurDy * femurDy);
+        ankle = {
+          x: knee.x - femurDx * 0.2,
+          y: knee.y + femurLen * 0.85,
+          visibility: 0.7,
+        };
+      }
 
       if (isStraightLeg && hip && shoulder && knee) {
         const hx = (1 - hip.x) * w;
@@ -456,13 +346,13 @@ export default function LiveSessionPage() {
         ctx.beginPath();
         ctx.arc(hx, hy, 55, angle1, angle2);
         ctx.strokeStyle = arcTone.glow;
-        ctx.lineWidth = 12;
+        ctx.lineWidth = 14;
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(hx, hy, 50, angle1, angle2);
         ctx.strokeStyle = arcTone.color;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 4;
         ctx.lineCap = "round";
         ctx.stroke();
       } else if (hip && knee && ankle) {
@@ -475,13 +365,13 @@ export default function LiveSessionPage() {
         ctx.beginPath();
         ctx.arc(kx, ky, 55, angle1, angle2);
         ctx.strokeStyle = arcTone.glow;
-        ctx.lineWidth = 12;
+        ctx.lineWidth = 14;
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(kx, ky, 50, angle1, angle2);
         ctx.strokeStyle = arcTone.color;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 4;
         ctx.lineCap = "round";
         ctx.stroke();
       }
@@ -492,15 +382,14 @@ export default function LiveSessionPage() {
   const processAngles = useCallback(
     (smoothedLm: PoseLandmark[]) => {
       if (!smoothedLm?.length) return;
-      if (!smoothedLm[23] || !smoothedLm[24] || !smoothedLm[25] || !smoothedLm[26] || !smoothedLm[27] || !smoothedLm[28]) return;
 
       const side = sideTrackerRef.current.update(smoothedLm);
-      if (!side) return;
-
       const measurement = calculateExerciseAngle(smoothedLm, side, exerciseId);
       if (!measurement) return;
 
       currentSideRef.current = side;
+      setIsEstimatedKinematics(measurement.isEstimated);
+
       const smoothed = angleSmootherRef.current.update(measurement.angle);
       const angle = roundAngle(smoothed);
 
@@ -523,7 +412,7 @@ export default function LiveSessionPage() {
 
       const repEvent = repCounterRef.current.update(smoothed);
       if (repEvent === "target_reached") {
-        speakInstantCoach("target_reached", angle);
+        voiceCoachRef.current.speak("target_reached", { currentAngle: angle }, onSpeechEvent);
       } else if (repEvent === "rep_completed") {
         const nextRep = repCountRef.current + 1;
         repCountRef.current = nextRep;
@@ -532,55 +421,65 @@ export default function LiveSessionPage() {
         const isGood = deviation <= 14;
         if (isGood) setCorrectReps((val) => val + 1);
         setRepHistory((prev) => [...prev, { rep: nextRep, angle: bestAngleRef.current || angle, correct: isGood }]);
-        speakInstantCoach("rep_completed", angle, nextRep);
+        voiceCoachRef.current.speak("rep_completed", { currentAngle: angle, rep: nextRep }, onSpeechEvent);
         bestAngleRef.current = 0;
       }
 
-      triggerFeedback(angle);
+      // Contextual approaching guidance
+      const dev = Math.abs(config.targetAngle - angle);
+      if (dev <= 14 && dev >= 5) {
+        voiceCoachRef.current.speak("approaching_target", { currentAngle: angle }, onSpeechEvent);
+      }
 
       // Feature 5: Red Zone Alert (hysteresis on smoothed angle)
-      const dev = Math.abs(config.targetAngle - angle);
       const nextRedZone = redZoneState(redZoneRef.current, dev);
       if (nextRedZone !== redZoneRef.current) {
         redZoneRef.current = nextRedZone;
         setRedZoneActive(nextRedZone);
         if (nextRedZone) {
-          speakInstantCoach("safety");
+          voiceCoachRef.current.speak("safety", {}, onSpeechEvent);
         }
       }
 
-      // Feature 3: Compensation Detector (check every 4s)
+      // Feature 3: Compensation Detector (check every 5s)
       const now2 = Date.now();
-      if (now2 - lastCompCheck.current > 4000 && smoothedLm[11] && smoothedLm[12] && smoothedLm[23] && smoothedLm[24]) {
+      if (now2 - lastCompCheck.current > 5000 && smoothedLm[11] && smoothedLm[12] && smoothedLm[23] && smoothedLm[24]) {
         lastCompCheck.current = now2;
         const issues: string[] = [];
         const shoulderTilt = Math.abs(smoothedLm[11].y - smoothedLm[12].y);
         const hipTilt = Math.abs(smoothedLm[23].y - smoothedLm[24].y);
-        if (shoulderTilt > 0.06) issues.push("Shoulder tilt detected — keep shoulders level");
-        if (hipTilt > 0.05) issues.push("Hip shift detected — keep hips square");
-        if (dev > 20 && angle < config.targetAngle * 0.5) issues.push("Insufficient range — try to bend further");
+        if (shoulderTilt > 0.065) issues.push("Shoulder tilt detected — keep shoulders level");
+        if (hipTilt > 0.055) issues.push("Hip shift detected — keep hips square");
+        if (dev > 25 && angle < config.targetAngle * 0.45) issues.push("Insufficient flexion — gently increase range");
         setCompensations(issues);
+        if (issues.length > 0) {
+          voiceCoachRef.current.speak("form_correction", {}, onSpeechEvent);
+        }
       }
     },
-    [exerciseId, config.targetAngle, triggerFeedback, speakInstantCoach],
+    [exerciseId, config.targetAngle, onSpeechEvent],
   );
 
   const detectLoop = useCallback(
     (timestamp: number) => {
       if (
-        timestamp - lastDetectTime.current > 33 &&
+        timestamp - lastDetectTime.current > 30 &&
         landmarkerRef.current &&
         videoRef.current &&
         videoRef.current.readyState >= 2
       ) {
         lastDetectTime.current = timestamp;
-        const results = landmarkerRef.current.detectForVideo(videoRef.current, timestamp) as PoseResult;
-        if (results.landmarks && results.landmarks.length > 0) {
-          const smoothedLm = landmarkSmootherRef.current.update(results.landmarks[0]);
-          drawFrame(smoothedLm);
-          processAngles(smoothedLm);
-        } else {
-          drawFrame(null);
+        try {
+          const results = landmarkerRef.current.detectForVideo(videoRef.current, timestamp) as PoseResult;
+          if (results.landmarks && results.landmarks.length > 0) {
+            const smoothedLm = landmarkSmootherRef.current.update(results.landmarks[0], timestamp);
+            drawFrame(smoothedLm);
+            processAngles(smoothedLm);
+          } else {
+            drawFrame(null);
+          }
+        } catch {
+          // ignore dropped video frame
         }
       }
       animFrameRef.current = requestAnimationFrame(detectLoop);
@@ -592,16 +491,21 @@ export default function LiveSessionPage() {
     setPoseState("loading");
     try {
       const { FilesetResolver, PoseLandmarker } = await import("@mediapipe/tasks-vision");
-      const vision = await FilesetResolver.forVisionTasks(
-        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm",
-      );
+      let vision;
+      try {
+        vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
+      } catch {
+        vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm",
+        );
+      }
 
       const poseOptions = {
         runningMode: "VIDEO" as const,
         numPoses: 1,
-        minPoseDetectionConfidence: 0.65,
-        minPosePresenceConfidence: 0.65,
-        minTrackingConfidence: 0.65,
+        minPoseDetectionConfidence: 0.5,
+        minPosePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
       };
 
       let landmarker: PoseLandmarker | null = null;
@@ -706,7 +610,7 @@ export default function LiveSessionPage() {
       // Check target reached
       if (Math.abs(simAngle - config.targetAngle) <= 6 && !simTargetReported.current) {
         simTargetReported.current = true;
-        speakInstantCoach("target_reached", simAngle);
+        voiceCoachRef.current.speak("target_reached", { currentAngle: simAngle }, onSpeechEvent);
       } else if (Math.abs(simAngle - config.targetAngle) > 20) {
         simTargetReported.current = false;
       }
@@ -720,7 +624,7 @@ export default function LiveSessionPage() {
         setRepCount(localReps);
         setCorrectReps(localCorrect);
         setRepHistory((prev) => [...prev, { rep: localReps, angle: simAngle, correct: isGood }]);
-        speakInstantCoach("rep_completed", simAngle, localReps);
+        voiceCoachRef.current.speak("rep_completed", { currentAngle: simAngle, rep: localReps }, onSpeechEvent);
       }
 
       // Draw virtual stick figure skeleton on canvas
@@ -808,19 +712,16 @@ export default function LiveSessionPage() {
     }, 70);
 
     return () => clearInterval(interval);
-  }, [isSimulating, config.targetAngle, repCount, correctReps, speakInstantCoach]);
+  }, [isSimulating, config.targetAngle, repCount, correctReps, onSpeechEvent]);
 
   const endSession = async () => {
     setPainAfter(sessionPain);
     setShowEndModal(true);
 
-    const apiKey = getGeminiApiKey();
-    if (apiKey) {
-      setIsGeneratingSummary(true);
-      try {
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-        const prompt = `You are a licensed physical therapist writing an encouraging clinical progress note for a patient who just completed an exercise session.
+    const clientApiKey = getGeminiApiKey();
+    setIsGeneratingSummary(true);
+    try {
+      const prompt = `You are a licensed physical therapist writing an encouraging clinical progress note for a patient who just completed an exercise session.
 Exercise: ${config.name} (${config.surgeryType}, Week ${config.recoveryWeek})
 Target Angle: ${config.targetAngle}°
 Best Achieved Angle: ${bestAngleRef.current || currentAngleRef.current}°
@@ -828,13 +729,21 @@ Reps: ${repCountRef.current || repCount} (${correctReps} with clean form)
 Pain: ${sessionPain}/10 during session.
 Compensations: ${compensations.length ? compensations.join(", ") : "None detected, clean form"}.
 Write 2 concise, warm, professional sentences assessing their mobility, safety, and encouragement for their recovery journey.`;
-        const result = await model.generateContent(prompt);
-        setClinicalSummary(result.response.text().trim().replace(/[*_"]/g, ""));
-      } catch (err) {
-        console.warn("AI summary error:", err);
-      } finally {
-        setIsGeneratingSummary(false);
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, clientApiKey }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.text) {
+          setClinicalSummary(json.text.replace(/[*_"]/g, ""));
+        }
       }
+    } catch (err) {
+      console.warn("AI summary error:", err);
+    } finally {
+      setIsGeneratingSummary(false);
     }
   };
 
@@ -999,19 +908,20 @@ Write 2 concise, warm, professional sentences assessing their mobility, safety, 
                   </div>
                 )}
 
-                <div className="angle-display absolute bottom-5 left-5 rounded-[var(--r-md)] p-5"
+                <div className="angle-display absolute bottom-5 left-5 rounded-[var(--r-md)] p-5 z-20"
                   style={{
-                    background: "rgba(13,27,42,0.75)",
-                    backdropFilter: "blur(12px)",
-                    border: "1px solid rgba(255,255,255,0.15)",
+                    background: "rgba(13,27,42,0.85)",
+                    backdropFilter: "blur(14px)",
+                    border: "1px solid rgba(255,255,255,0.18)",
+                    boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
                   }}>
                   <div
                     className="angle-value font-data text-[64px] font-medium leading-none transition-colors md:text-[80px]"
-                    style={{ color: tone.color, textShadow: `0 0 20px ${tone.glow}` }}
+                    style={{ color: tone.color, textShadow: `0 0 24px ${tone.glow}` }}
                   >
                     {currentAngle}°
                   </div>
-                  <div className="mt-1 text-[13px] text-[var(--text-3)]">Target: {config.targetAngle}°</div>
+                  <div className="mt-1 text-[13px] text-slate-300">Target: {config.targetAngle}°</div>
                   <div className="badge mt-2" style={{
                     background: "rgba(255,255,255,0.12)",
                     border: "1px solid rgba(255,255,255,0.2)",
@@ -1020,6 +930,33 @@ Write 2 concise, warm, professional sentences assessing their mobility, safety, 
                     {tone.label}
                   </div>
                 </div>
+
+                {/* Tracking & Occlusion Indicator Pill */}
+                <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-slate-700/80 text-xs font-mono text-slate-200 shadow-md">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>Kinematics Lock: {currentSideRef.current === "RIGHT" ? "Right Leg" : "Left Leg"}</span>
+                  </div>
+                  {isEstimatedKinematics && (
+                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-500/20 backdrop-blur-md border border-sky-500/40 text-xs font-mono text-sky-300 shadow-md">
+                      <Sparkles className="w-3 h-3 text-sky-400" />
+                      <span>Partial View Extrapolated</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Live AI Coach Subtitle Bar */}
+                {liveCoachCaption && (
+                  <div className="absolute bottom-5 right-5 left-[230px] hidden md:flex items-center gap-3 p-3.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-sky-500/30 text-white z-20 shadow-xl transition-all">
+                    <div className="w-8 h-8 rounded-full bg-sky-500/20 border border-sky-500/40 flex items-center justify-center flex-shrink-0">
+                      <Volume2 className={`w-4 h-4 text-sky-400 ${isSpeaking ? "animate-bounce" : ""}`} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[10px] font-bold text-sky-400 uppercase tracking-wider">AI Clinical Coach</div>
+                      <div className="text-xs font-medium text-slate-100 truncate">{liveCoachCaption}</div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Feature 5: Red Zone overlay inside canvas */}
                 {redZoneActive && (
@@ -1216,7 +1153,7 @@ Write 2 concise, warm, professional sentences assessing their mobility, safety, 
                 setShowRedFlagWarning(false);
                 setSessionCleared(true);
                 setTimeout(() => {
-                  speakInstantCoach("intro");
+                  voiceCoachRef.current.speak("intro", {}, onSpeechEvent);
                 }, 600);
               }}
               className="btn-primary mt-6 w-full px-6 py-3 text-sm"

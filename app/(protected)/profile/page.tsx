@@ -3,7 +3,7 @@
 import { ChangeEvent, useMemo, useRef, useState, useEffect } from "react";
 import { Camera, Check, Copy, KeyRound, Pencil, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { getUser, updateUser } from "../../lib/auth";
+import { getUser, updateProfileOnServer, updateUser } from "../../lib/auth";
 
 type FormTab = "Personal" | "Surgery" | "Emergency";
 type Tab = FormTab | "Doctor Access";
@@ -74,29 +74,28 @@ async function saveProfile(profile: Profile) {
   window.localStorage.setItem("recoverx-profile", JSON.stringify(profile));
   window.localStorage.setItem("antigravity-profile", JSON.stringify(profile));
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) {
-    return;
-  }
-
-  const { createClient } = await import("@supabase/supabase-js");
-  const supabase = createClient(url, key);
-  await supabase.from("patient_profiles").update({
-    full_name: profile.fullName,
-    date_of_birth: profile.dateOfBirth,
+  await updateProfileOnServer({
+    name: profile.fullName,
+    dateOfBirth: profile.dateOfBirth,
     gender: profile.gender,
     phone: profile.phone,
-    surgery_type: profile.surgeryType,
-    surgery_date: profile.surgeryDate,
-    operated_side: profile.operatedSide,
-    surgeon_name: profile.surgeon,
+    surgeryType: profile.surgeryType,
+    surgeryDate: profile.surgeryDate,
+    side: profile.operatedSide,
+    surgeon: profile.surgeon,
     hospital: profile.hospital,
-    current_week: Number(profile.currentWeek),
-    emergency_contact_name: profile.emergencyName,
-    emergency_contact_phone: profile.emergencyPhone,
-    avatar_url: profile.avatarUrl || null,
-  }).eq("user_id", "demo-user");
+    week: Number(profile.currentWeek) || 1,
+    emergencyName: profile.emergencyName,
+    emergencyPhone: profile.emergencyPhone,
+  });
+
+  if (profile.emergencyName && profile.emergencyPhone) {
+    fetch("/api/emergency", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: profile.emergencyName, phone: profile.emergencyPhone }),
+    }).catch(() => {});
+  }
 }
 
 export default function ProfilePage() {
@@ -117,20 +116,23 @@ export default function ProfilePage() {
       const nextProfile = {
         fullName: user.name,
         email: user.email,
-        dateOfBirth: "1974-09-14",
-        gender: "Male",
-        phone: "+91 98765 43210",
+        dateOfBirth: user.dateOfBirth || "1974-09-14",
+        gender: user.gender || "Male",
+        phone: user.phone || "+91 98765 43210",
         surgeryType: user.surgeryType || "Total Knee Replacement",
         surgeryDate: user.surgeryDate || "2026-05-01",
         operatedSide: user.side || "Right",
         surgeon: user.surgeon || "Dr. Meera Kapoor",
         hospital: user.hospital || "Apollo Orthopaedic Centre",
         currentWeek: String(user.week || "3"),
-        emergencyName: "Priya Sharma",
-        emergencyPhone: "+91 98765 11111",
-        avatarUrl: "",
+        emergencyName: user.emergencyName || "Priya Sharma",
+        emergencyPhone: user.emergencyPhone || "+91 98765 11111",
+        avatarUrl: user.avatarUrl || "",
       };
       setProfile(nextProfile);
+      if (user.accessCode) {
+        setAccessCode(user.accessCode);
+      }
       window.localStorage.setItem("recoverx_profile", JSON.stringify(nextProfile));
       window.localStorage.setItem("recoverx-profile", JSON.stringify(nextProfile));
       window.localStorage.setItem("antigravity-profile", JSON.stringify(nextProfile));
@@ -184,8 +186,11 @@ export default function ProfilePage() {
     window.setTimeout(() => setToast(""), 1800);
   }
 
-  function handleGenerateCode() {
-    const nextCode = createAccessCode();
+  async function handleGenerateCode() {
+    const updated = await updateProfileOnServer({ regenerateAccessCode: true });
+    const nextCode = updated?.accessCode || createAccessCode();
+    window.localStorage.setItem("recoverx_access_code", nextCode);
+    window.localStorage.setItem("recoverx-access-code", nextCode);
     window.localStorage.setItem("antigravity-access-code", nextCode);
     setAccessCode(nextCode);
     showToast("New code generated ✓");

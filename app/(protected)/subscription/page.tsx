@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Check, Zap, Star, Shield, Crown, X, CheckCircle2, CreditCard } from "lucide-react";
-import { getUser, updateUser } from "../../lib/auth";
+import { getUser, updateProfileOnServer, updateUser } from "../../lib/auth";
 
 type Cycle = "weekly" | "monthly";
 
@@ -102,19 +102,18 @@ export default function SubscriptionPage() {
     setPaySuccess(false);
   };
 
-  const handleConfirmPayment = () => {
+  const handleConfirmPayment = async () => {
     if (!checkoutPlan) return;
     setPaying(true);
+    updateUser({ plan: checkoutPlan.id as "basic" | "pro" | "clinic" });
+    await updateProfileOnServer({ plan: checkoutPlan.id });
+    setPaying(false);
+    setPaySuccess(true);
+    setCurrentPlan(checkoutPlan.id);
     setTimeout(() => {
-      setPaying(false);
-      setPaySuccess(true);
-      updateUser({ plan: checkoutPlan.id as "basic" | "pro" | "clinic" });
-      setCurrentPlan(checkoutPlan.id);
-      setTimeout(() => {
-        setCheckoutPlan(null);
-        setPaySuccess(false);
-      }, 1400);
-    }, 900);
+      setCheckoutPlan(null);
+      setPaySuccess(false);
+    }, 1400);
   };
 
   return (

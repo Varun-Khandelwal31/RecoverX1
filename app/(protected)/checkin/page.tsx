@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Moon, Sparkles } from "lucide-react";
 import { createNotification } from "../../components/NotificationBell";
+import { getUser } from "../../lib/auth";
 import { getGeminiApiKey } from "../../lib/supabase";
 
 type Swelling = "None" | "Mild" | "Moderate" | "Severe";
@@ -17,11 +17,7 @@ const moodOptions: Array<{ label: Mood; emoji: string }> = [
   { label: "Low", emoji: "😔" },
 ];
 
-const week = 3;
-const surgeryType = "Total Knee Replacement";
-const yesterdayPain = 5;
-
-const history = [
+const DEFAULT_HISTORY = [
   { pain: 3, mood: "Good" },
   { pain: 4, mood: "Okay" },
   null,
@@ -42,6 +38,17 @@ async function saveCheckin(payload: Record<string, unknown>) {
     window.localStorage.setItem("recoverx-latest-checkin", JSON.stringify(payload));
     window.localStorage.setItem(`recoverx-checkin-${Date.now()}`, JSON.stringify(payload));
     window.localStorage.setItem(`antigravity-checkin-${Date.now()}`, JSON.stringify(payload));
+  }
+
+  // Save to persistent backend database API
+  try {
+    fetch("/api/checkins", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  } catch {
+    // ignore
   }
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -66,6 +73,30 @@ export default function CheckinPage() {
   const [insight, setInsight] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPainAlert, setShowPainAlert] = useState(false);
+  const [week, setWeek] = useState(3);
+  const [surgeryType, setSurgeryType] = useState("Total Knee Replacement");
+  const [yesterdayPain, setYesterdayPain] = useState(4);
+  const [history, setHistory] = useState<Array<{ pain: number; mood: string } | null>>(DEFAULT_HISTORY);
+
+  useEffect(() => {
+    const u = getUser();
+    if (u?.week) setWeek(u.week);
+    if (u?.surgeryType) setSurgeryType(u.surgeryType);
+
+    fetch("/api/checkins")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && Array.isArray(d.checkins) && d.checkins.length > 0) {
+          setYesterdayPain(d.checkins[0].pain_score ?? 4);
+          const recent = d.checkins
+            .slice(0, 7)
+            .reverse()
+            .map((c: { pain_score: number; mood: string }) => ({ pain: c.pain_score, mood: c.mood }));
+          setHistory(recent);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const todayLabel = useMemo(() => {
     return new Intl.DateTimeFormat("en-US", {
@@ -91,28 +122,35 @@ export default function CheckinPage() {
           : `Thanks for checking in. Keep movements calm today and listen to your knee.`;
 
     let text = fallback;
-    const apiKey = getGeminiApiKey();
+    const clientApiKey = getGeminiApiKey();
 
-    if (apiKey) {
-      try {
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-        const insightPrompt = `Post-surgery patient (Week ${week}, ${surgeryType}) daily check-in:
+    try {
+      const insightPrompt = `Post-surgery patient (Week ${week}, ${surgeryType}) daily check-in:
 Pain: ${painScore}/10, Swelling: ${swelling}, Mood: ${mood}, Sleep: ${sleptWell ? "good" : "poor"}
 
 Write ONE warm, caring sentence (under 25 words) as their physiotherapist.
 If pain >= 7: tell them to contact their physiotherapist and rest today.
 If pain is improving vs yesterday (${yesterdayPain}): acknowledge the progress.
 Be specific and human. No medical jargon.`;
-        const result = await model.generateContent(insightPrompt);
-        text = result.response.text().trim().replace(/[*_"]/g, "");
-      } catch (error) {
-        console.warn("Gemini check-in insight skipped:", error);
+
+      const aiRes = await fetch("/api/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: insightPrompt, clientApiKey }),
+      });
+      if (aiRes.ok) {
+        const aiData = await aiRes.json();
+        if (aiData.success && aiData.text) {
+          text = aiData.text.replace(/[*_"]/g, "");
+        }
       }
+    } catch (error) {
+      console.warn("AI check-in insight skipped:", error);
     }
 
+    const user = getUser();
     await saveCheckin({
-      user_id: "demo-user",
+      user_id: user?.id || "demo-patient-001",
       pain_score: painScore,
       swelling,
       mood,
@@ -122,6 +160,7 @@ Be specific and human. No medical jargon.`;
       created_at: new Date().toISOString(),
     });
 
+    setHistory((prev) => [...prev.slice(-6), { pain: painScore, mood }]);
     setInsight(text);
     setIsSubmitting(false);
   }

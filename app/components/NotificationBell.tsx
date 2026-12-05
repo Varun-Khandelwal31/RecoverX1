@@ -3,8 +3,17 @@
 import { useEffect, useState } from "react";
 import { Bell } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { subscribeToRealtime } from "../lib/realtimeClient";
 
-type NotificationType = "GREAT_PROGRESS" | "PAIN_ALERT" | "REPORT_READY" | "MILESTONE" | "SESSION_REMINDER" | "STREAK";
+type NotificationType =
+  | "GREAT_PROGRESS"
+  | "PAIN_ALERT"
+  | "REPORT_READY"
+  | "MILESTONE"
+  | "SESSION_REMINDER"
+  | "STREAK"
+  | "MESSAGE"
+  | "APPOINTMENT";
 
 type Notification = {
   id: string;
@@ -16,36 +25,6 @@ type Notification = {
   read: boolean;
 };
 
-const defaults: Notification[] = [
-  {
-    id: "n1",
-    type: "REPORT_READY",
-    title: "Report ready",
-    message: "Your exercise plan can now use your uploaded report.",
-    time: Date.now() - 1_800_000,
-    href: "/reports",
-    read: false,
-  },
-  {
-    id: "n2",
-    type: "SESSION_REMINDER",
-    title: "Session reminder",
-    message: "Knee Flexion is waiting for today.",
-    time: Date.now() - 7_200_000,
-    href: "/session",
-    read: false,
-  },
-  {
-    id: "n3",
-    type: "STREAK",
-    title: "You're on a streak!",
-    message: "Three sessions logged this week.",
-    time: Date.now() - 86_400_000,
-    href: "/activity",
-    read: true,
-  },
-];
-
 const meta: Record<NotificationType, { icon: string; color: string }> = {
   GREAT_PROGRESS: { icon: "🏆", color: "var(--accent)" },
   PAIN_ALERT: { icon: "⚠️", color: "var(--danger)" },
@@ -53,21 +32,9 @@ const meta: Record<NotificationType, { icon: string; color: string }> = {
   MILESTONE: { icon: "🎯", color: "var(--secondary)" },
   SESSION_REMINDER: { icon: "⏰", color: "var(--primary)" },
   STREAK: { icon: "🔥", color: "var(--warn)" },
+  MESSAGE: { icon: "💬", color: "var(--primary)" },
+  APPOINTMENT: { icon: "📅", color: "var(--accent)" },
 };
-
-function loadNotifications() {
-  if (typeof window === "undefined") return defaults;
-  const raw = window.localStorage.getItem("antigravity-notifications");
-  if (!raw) {
-    window.localStorage.setItem("antigravity-notifications", JSON.stringify(defaults));
-    return defaults;
-  }
-  try {
-    return JSON.parse(raw) as Notification[];
-  } catch {
-    return defaults;
-  }
-}
 
 function timeAgo(time: number) {
   const minutes = Math.max(1, Math.round((Date.now() - time) / 60_000));
@@ -77,35 +44,114 @@ function timeAgo(time: number) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+function mapApiNotification(n: {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  href: string;
+  read: boolean;
+  created_at: string;
+}): Notification {
+  return {
+    id: n.id,
+    type: n.type in meta ? n.type : "SESSION_REMINDER",
+    title: n.title,
+    message: n.message,
+    href: n.href || "/dashboard",
+    read: Boolean(n.read),
+    time: new Date(n.created_at).getTime() || Date.now(),
+  };
+}
+
 export default function NotificationBell() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Notification[]>([]);
 
   useEffect(() => {
-    setItems(loadNotifications());
-  }, []);
+    let active = true;
 
-  function persist(next: Notification[]) {
-    setItems(next);
-    window.localStorage.setItem("antigravity-notifications", JSON.stringify(next));
-  }
+    async function load() {
+      try {
+        const res = await fetch("/api/notifications");
+        if (res.ok) {
+          const data = await res.json();
+          if (active && data.success && Array.isArray(data.notifications)) {
+            setItems(data.notifications.map(mapApiNotification));
+            return;
+          }
+        }
+      } catch {
+        // ignore
+      }
+      // Fallback to localStorage if unauthenticated
+      try {
+        const raw = window.localStorage.getItem("antigravity-notifications");
+        if (raw && active) setItems(JSON.parse(raw));
+      } catch {
+        // ignore
+      }
+    }
+
+    load();
+
+    const unsub = subscribeToRealtime(["notification"], (ev) => {
+      if (ev.payload && typeof ev.payload === "object") {
+        const mapped = mapApiNotification(ev.payload as Parameters<typeof mapApiNotification>[0]);
+        setItems((prev) => [mapped, ...prev.filter((p) => p.id !== mapped.id)].slice(0, 30));
+      }
+    });
+
+    const onLocalPush = () => load();
+    window.addEventListener("recoverx-notification", onLocalPush);
+
+    return () => {
+      active = false;
+      unsub();
+      window.removeEventListener("recoverx-notification", onLocalPush);
+    };
+  }, []);
 
   const unread = items.filter((item) => !item.read).length;
 
-  function markAllRead() {
-    persist(items.map((item) => ({ ...item, read: true })));
+  async function markAllRead() {
+    setItems((prev) => prev.map((item) => ({ ...item, read: true })));
+    try {
+      await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+    } catch {
+      // ignore
+    }
   }
 
-  function openNotification(item: Notification) {
-    persist(items.map((candidate) => candidate.id === item.id ? { ...candidate, read: true } : candidate));
+  async function openNotification(item: Notification) {
+    setItems((prev) =>
+      prev.map((c) => (c.id === item.id ? { ...c, read: true } : c))
+    );
     setOpen(false);
+    try {
+      await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id }),
+      });
+    } catch {
+      // ignore
+    }
     router.push(item.href);
   }
 
   return (
     <div className="relative">
-      <button onClick={() => setOpen((value) => !value)} className="relative text-[var(--text-2)] transition-colors hover:text-[var(--text-1)]" aria-label="Notifications">
+      <button
+        onClick={() => setOpen((value) => !value)}
+        className="relative text-[var(--text-2)] transition-colors hover:text-[var(--text-1)]"
+        aria-label="Notifications"
+      >
         <Bell className="h-5 w-5" />
         {unread > 0 && (
           <span className="absolute -right-2 -top-2 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--danger)] px-1 font-data text-[10px] font-bold text-white shadow-[0_0_8px_var(--danger-glow)]">
@@ -118,27 +164,49 @@ export default function NotificationBell() {
         <div className="absolute right-0 top-8 z-50 w-[340px] max-w-[calc(100vw-32px)] rounded-[var(--r-md)] border border-[var(--glass-border)] bg-[var(--glass-bg)] shadow-[var(--shadow-float)] backdrop-blur-[var(--glass-blur)]">
           <div className="flex items-center justify-between border-b border-[var(--border)] p-4">
             <h3 className="font-display text-sm font-semibold text-[var(--text-1)]">Notifications</h3>
-            <button onClick={markAllRead} className="text-xs text-[var(--primary)]">Mark all as read</button>
+            {unread > 0 && (
+              <button onClick={markAllRead} className="text-xs text-[var(--primary)] hover:underline">
+                Mark all read
+              </button>
+            )}
           </div>
-          <div className="max-h-[400px] overflow-y-auto p-2">
+
+          <div className="max-h-[360px] divide-y divide-[var(--border)] overflow-y-auto">
             {items.length === 0 ? (
-              <div className="p-6 text-center text-sm text-[var(--text-3)]">No notifications yet</div>
+              <div className="p-6 text-center text-xs text-[var(--text-3)]">
+                No notifications yet.
+              </div>
             ) : (
               items.map((item) => {
-                const itemMeta = meta[item.type];
+                const badge = meta[item.type] ?? meta.SESSION_REMINDER;
                 return (
-                  <button key={item.id} onClick={() => openNotification(item)} className="flex w-full gap-3 rounded-[var(--r-sm)] p-3 text-left transition-colors hover:bg-[rgba(255,255,255,0.04)]">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style={{ background: `${itemMeta.color}22`, color: itemMeta.color }}>
-                      {itemMeta.icon}
-                    </span>
+                  <button
+                    key={item.id}
+                    onClick={() => openNotification(item)}
+                    className={`flex w-full items-start gap-3 p-4 text-left transition-colors hover:bg-white/[0.04] ${
+                      item.read ? "opacity-75" : ""
+                    }`}
+                  >
+                    <span className="mt-0.5 text-lg">{badge.icon}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-2">
-                        <span className="font-display text-sm font-semibold text-[var(--text-1)]">{item.title}</span>
-                        {!item.read && <span className="h-2 w-2 rounded-full bg-[var(--primary)]" />}
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate font-display text-sm font-medium text-[var(--text-1)]">
+                          {item.title}
+                        </span>
+                        <span className="shrink-0 font-data text-[11px] text-[var(--text-3)]">
+                          {timeAgo(item.time)}
+                        </span>
                       </span>
-                      <span className="mt-1 block text-xs leading-5 text-[var(--text-2)]">{item.message}</span>
-                      <span className="mt-1 block text-[11px] text-[var(--text-3)]">{timeAgo(item.time)}</span>
+                      <span className="mt-1 block text-xs leading-relaxed text-[var(--text-2)]">
+                        {item.message}
+                      </span>
                     </span>
+                    {!item.read && (
+                      <span
+                        className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: badge.color }}
+                      />
+                    )}
                   </button>
                 );
               })
@@ -150,9 +218,20 @@ export default function NotificationBell() {
   );
 }
 
-export function createNotification(type: NotificationType, title: string, message: string, href: string) {
+export function createNotification(
+  type: NotificationType,
+  title: string,
+  message: string,
+  href = "/dashboard"
+) {
   if (typeof window === "undefined") return;
-  const items = loadNotifications();
-  const next = [{ id: `${Date.now()}-${Math.random()}`, type, title, message, href, time: Date.now(), read: false }, ...items].slice(0, 30);
-  window.localStorage.setItem("antigravity-notifications", JSON.stringify(next));
+  fetch("/api/notifications", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type, title, message, href }),
+  })
+    .then(() => {
+      window.dispatchEvent(new CustomEvent("recoverx-notification"));
+    })
+    .catch(() => {});
 }

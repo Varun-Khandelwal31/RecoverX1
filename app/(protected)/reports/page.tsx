@@ -2,10 +2,10 @@
 
 import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { CalendarDays, CheckCircle2, FileText, PlayCircle, RotateCcw, Sparkles, UploadCloud } from "lucide-react";
 import { createNotification } from "../../components/NotificationBell";
 import { getGeminiApiKey } from "../../lib/supabase";
+import { getUser } from "../../lib/auth";
 
 type UploadStatus = "idle" | "reading" | "done" | "error";
 
@@ -154,32 +154,75 @@ export default function ReportsPage() {
   const [errorMessage, setErrorMessage] = useState("");
   const [isDragActive, setIsDragActive] = useState(false);
 
-  // Load existing active report on mount
+  // Load existing active report from backend DB (fallback to localStorage)
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.surgeryType) {
-          setExtractedData(parsed);
+    fetch("/api/reports")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && Array.isArray(d.reports) && d.reports.length > 0) {
+          const r = d.reports[0];
+          const mapped: ExtractedReport = {
+            surgeryType: r.surgery_type,
+            surgeryDate: r.surgery_date,
+            surgeonName: r.surgeon_name,
+            hospital: r.hospital,
+            operatedSide: r.operated_side,
+            currentWeek: r.current_week,
+            prescribedExercises: r.prescribed_exercises || [],
+            allowedROM: r.allowed_rom || { min: 0, max: 90 },
+            weightBearing: r.weight_bearing,
+            restrictions: r.restrictions || [],
+            redFlags: r.red_flags || [],
+            followUpDate: r.follow_up_date,
+            notes: r.notes,
+            currentROM: r.allowed_rom?.max || 82,
+          };
+          setExtractedData(mapped);
           setStatus("done");
+          return;
         }
-      }
+        const saved = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.surgeryType) {
+            setExtractedData(parsed);
+            setStatus("done");
+          }
+        }
+      })
+      .catch(() => {
+        try {
+          const saved = localStorage.getItem("recoverx-active-report") || localStorage.getItem("antigravity-active-report");
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (parsed && parsed.surgeryType) {
+              setExtractedData(parsed);
+              setStatus("done");
+            }
+          }
+        } catch {
+          // ignore
+        }
+      });
+  }, []);
+
+  async function loadDemoReport() {
+    setStatus("reading");
+    setErrorMessage("");
+    try {
+      await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...demoReport, fileName: "sample-discharge-summary.pdf" }),
+      });
     } catch {
       // ignore
     }
-  }, []);
-
-  function loadDemoReport() {
-    setStatus("reading");
-    setErrorMessage("");
-    setTimeout(() => {
-      setExtractedData(demoReport);
-      localStorage.setItem("recoverx-active-report", JSON.stringify(demoReport));
-      localStorage.setItem("antigravity-active-report", JSON.stringify(demoReport));
-      createNotification("REPORT_READY", "Clinical Report Loaded", "Sample surgical discharge summary extracted successfully.", "/reports");
-      setStatus("done");
-    }, 600);
+    setExtractedData(demoReport);
+    localStorage.setItem("recoverx-active-report", JSON.stringify(demoReport));
+    localStorage.setItem("antigravity-active-report", JSON.stringify(demoReport));
+    createNotification("REPORT_READY", "Clinical Report Loaded", "Sample surgical discharge summary extracted successfully.", "/reports");
+    setStatus("done");
   }
 
   const followUpDays = useMemo(() => daysUntil(extractedData?.followUpDate ?? null), [extractedData]);
@@ -190,7 +233,8 @@ export default function ReportsPage() {
     setErrorMessage("");
 
     try {
-      const userId = "demo-user";
+      const activeUser = getUser();
+      const userId = activeUser?.id || "demo-patient-001";
       let reportId = `local-${Date.now()}`;
       let publicUrl = "";
 
@@ -215,54 +259,50 @@ export default function ReportsPage() {
       }
 
       let extracted: ExtractedReport = demoReport;
-      const apiKey = getGeminiApiKey();
+      const clientApiKey = getGeminiApiKey();
 
-      if (apiKey) {
+      try {
         const base64 = await fileToBase64(file);
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-        const result = await model.generateContent([
-          {
-            inlineData: {
-              data: base64,
-              mimeType: file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg"),
-            },
-          },
-          `Extract all medical data from this surgical report. Return ONLY valid JSON, no markdown, no explanation:
-{
-  "surgeryType": string,
-  "surgeryDate": "YYYY-MM-DD or null",
-  "surgeonName": "string or null",
-  "hospital": "string or null",
-  "operatedSide": "LEFT|RIGHT|BILATERAL|null",
-  "currentWeek": number,
-  "prescribedExercises": [
-    {"name": string, "targetAngle": number|null, "reps": number|null, "sets": number|null, "frequency": string}
-  ],
-  "allowedROM": {"min": number, "max": number},
-  "weightBearing": string,
-  "restrictions": [string],
-  "redFlags": [string],
-  "followUpDate": "YYYY-MM-DD or null",
-  "notes": string
-}`,
-        ]);
-
-        const text = result.response.text().replace(/```json|```/g, "").trim();
-        const parsed = JSON.parse(text);
-        extracted = {
-          ...demoReport,
-          ...parsed,
-          allowedROM: parsed.allowedROM ?? demoReport.allowedROM,
-          prescribedExercises: parsed.prescribedExercises?.length ? parsed.prescribedExercises : demoReport.prescribedExercises,
-          currentROM: parsed.allowedROM?.max ? Math.min(parsed.allowedROM.max, demoReport.currentROM) : demoReport.currentROM,
-        };
-      } else {
-        await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        const aiRes = await fetch("/api/ai", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "extract_report",
+            base64,
+            mimeType: file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg"),
+            clientApiKey,
+          }),
+        });
+        if (aiRes.ok) {
+          const aiJson = await aiRes.json();
+          if (aiJson.success && aiJson.data) {
+            const parsed = aiJson.data;
+            extracted = {
+              ...demoReport,
+              ...parsed,
+              allowedROM: parsed.allowedROM ?? demoReport.allowedROM,
+              prescribedExercises: parsed.prescribedExercises?.length ? parsed.prescribedExercises : demoReport.prescribedExercises,
+              currentROM: parsed.allowedROM?.max ? Math.min(parsed.allowedROM.max, demoReport.currentROM) : demoReport.currentROM,
+            };
+          }
+        }
+      } catch {
+        // Fallback cleanly to structured template if AI key unavailable
       }
 
       window.localStorage.setItem("recoverx-active-report", JSON.stringify(extracted));
       window.localStorage.setItem("antigravity-active-report", JSON.stringify(extracted));
+
+      // Persist report + extracted prescriptions into backend database so doctors see it live
+      try {
+        await fetch("/api/reports", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...extracted, fileName: file.name }),
+        });
+      } catch {
+        // ignore
+      }
 
       if (supabase) {
         try {

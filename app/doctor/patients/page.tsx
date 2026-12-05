@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Search, SlidersHorizontal, ChevronRight, TrendingUp,
   TrendingDown, Minus,
-  Activity, MessageCircle, Phone, Mail, Plus,
+  Activity, MessageCircle, Phone, Mail, Plus, X,
 } from "lucide-react";
 import { PATIENTS, statusConfig, type Patient, type PatientStatus } from "./data";
+import { subscribeToRealtime } from "../../lib/realtimeClient";
 
 /* ── Re-export types for use in this file ─────────────────────────── */
 type TrendDir = Patient["trend"];
@@ -45,11 +47,73 @@ function RomRing({ value, target }: { value: number; target: number }) {
 }
 
 export default function PatientsPage() {
+  const router = useRouter();
+  const [patients, setPatients] = useState<Patient[]>(PATIENTS);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [view, setView] = useState<"grid" | "list">("grid");
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [newSurgery, setNewSurgery] = useState("Total Knee Replacement");
+  const [newSide, setNewSide] = useState("Right");
+  const [newTargetRom, setNewTargetRom] = useState(90);
+  const [creating, setCreating] = useState(false);
+  const [createErr, setCreateErr] = useState("");
 
-  const filtered = PATIENTS.filter(p => {
+  const loadPatients = useCallback(() => {
+    fetch("/api/patients", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && d.patients?.length > 0) {
+          setPatients(d.patients);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadPatients();
+    const unsub = subscribeToRealtime(["session", "checkin", "profile"], () => loadPatients());
+    return () => unsub();
+  }, [loadPatients]);
+
+  async function handleCreatePatient(e: React.FormEvent) {
+    e.preventDefault();
+    setCreateErr("");
+    setCreating(true);
+    try {
+      const res = await fetch("/api/patients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newName,
+          email: newEmail,
+          phone: newPhone,
+          surgeryType: newSurgery,
+          side: newSide,
+          targetRom: newTargetRom,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCreateErr(data.error || "Could not create patient");
+      } else {
+        setShowAddModal(false);
+        setNewName("");
+        setNewEmail("");
+        setNewPhone("");
+        loadPatients();
+      }
+    } catch {
+      setCreateErr("Network error");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  const filtered = patients.filter(p => {
     const matchSearch = p.name.toLowerCase().includes(search.toLowerCase()) ||
       p.injury.toLowerCase().includes(search.toLowerCase());
     const matchStatus = statusFilter === "all" || p.status === statusFilter;
@@ -66,10 +130,11 @@ export default function PatientsPage() {
             Patient Directory
           </h2>
           <p style={{ fontSize: 14, color: "var(--text-2)" }}>
-            {PATIENTS.length} active patients under your care
+            {patients.length} active patients under your care
           </p>
         </div>
         <button
+          onClick={() => { setCreateErr(""); setShowAddModal(true); }}
           style={{
             display: "flex", alignItems: "center", gap: 8,
             background: "var(--secondary)", color: "#fff",
@@ -88,10 +153,10 @@ export default function PatientsPage() {
       {/* ── Stats Row ── */}
       <section style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16 }}>
         {[
-          { label: "Total Patients",   value: PATIENTS.length, icon: "👥", color: "var(--primary)" },
-          { label: "Excellent / On Track", value: PATIENTS.filter(p => ["excellent","on-track"].includes(p.status)).length, icon: "✅", color: "var(--accent)" },
-          { label: "Need Attention",   value: PATIENTS.filter(p => p.status === "attention").length, icon: "⚠️", color: "var(--warn)" },
-          { label: "At Risk",          value: PATIENTS.filter(p => p.status === "at-risk").length,   icon: "🚨", color: "var(--danger)" },
+          { label: "Total Patients",   value: patients.length, icon: "👥", color: "var(--primary)" },
+          { label: "Excellent / On Track", value: patients.filter(p => ["excellent","on-track"].includes(p.status)).length, icon: "✅", color: "var(--accent)" },
+          { label: "Need Attention",   value: patients.filter(p => p.status === "attention").length, icon: "⚠️", color: "var(--warn)" },
+          { label: "At Risk",          value: patients.filter(p => p.status === "at-risk").length,   icon: "🚨", color: "var(--danger)" },
         ].map(stat => (
           <div key={stat.label} style={{ background: "#fff", border: "1px solid var(--border)", borderRadius: "var(--r-lg)", padding: "18px 20px", boxShadow: "var(--shadow-card)" }}>
             <div style={{ fontSize: 22, marginBottom: 6 }}>{stat.icon}</div>
@@ -246,16 +311,22 @@ export default function PatientsPage() {
                   >
                     View Details <ChevronRight style={{ width: 12, height: 12 }} />
                   </Link>
-                  <button title="Message" style={{ padding: "9px 12px", borderRadius: "var(--r-full)", border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--text-3)", transition: "all 0.15s" }}
+                  <button
+                    title="Message"
+                    onClick={() => router.push(`/doctor/messages?patientId=${p.id}`)}
+                    style={{ padding: "9px 12px", borderRadius: "var(--r-full)", border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--text-3)", transition: "all 0.15s" }}
                     onMouseEnter={e => { e.currentTarget.style.background = "var(--primary-light)"; e.currentTarget.style.color = "var(--primary)"; e.currentTarget.style.borderColor = "var(--primary)"; }}
                     onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-3)"; e.currentTarget.style.borderColor = "var(--border)"; }}>
                     <MessageCircle style={{ width: 14, height: 14 }} />
                   </button>
-                  <button title="Call" style={{ padding: "9px 12px", borderRadius: "var(--r-full)", border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--text-3)", transition: "all 0.15s" }}
+                  <a
+                    href={`tel:${p.phone}`}
+                    title="Call"
+                    style={{ padding: "9px 12px", borderRadius: "var(--r-full)", border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--text-3)", transition: "all 0.15s", display: "inline-flex", alignItems: "center" }}
                     onMouseEnter={e => { e.currentTarget.style.background = "var(--accent-light)"; e.currentTarget.style.color = "var(--accent)"; e.currentTarget.style.borderColor = "var(--accent)"; }}
                     onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-3)"; e.currentTarget.style.borderColor = "var(--border)"; }}>
                     <Phone style={{ width: 14, height: 14 }} />
-                  </button>
+                  </a>
                 </div>
               </div>
             );
@@ -304,6 +375,62 @@ export default function PatientsPage() {
         <div style={{ textAlign: "center", padding: "60px 0", color: "var(--text-3)" }}>
           <Activity style={{ width: 40, height: 40, margin: "0 auto 12px", opacity: 0.4 }} />
           <p style={{ fontSize: 15, fontWeight: 500 }}>No patients match your filters.</p>
+        </div>
+      )}
+
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="card max-w-md w-full p-6 border border-[var(--border)] bg-white">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-display font-bold text-lg text-[var(--text-1)]">Register New Patient</h3>
+              <button onClick={() => setShowAddModal(false)} className="text-[var(--text-3)] hover:text-[var(--text-1)]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {createErr && (
+              <div className="mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-600">{createErr}</div>
+            )}
+            <form onSubmit={handleCreatePatient} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Full Name</label>
+                <input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Rohan Deshmukh" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Email</label>
+                <input required type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="rohan@example.com" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Phone</label>
+                <input value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="+91 98765 00000" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Surgery / Condition</label>
+                  <input value={newSurgery} onChange={(e) => setNewSurgery(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Target ROM (°)</label>
+                  <input type="number" min={20} max={150} value={newTargetRom} onChange={(e) => setNewTargetRom(Number(e.target.value))} />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Operated Side</label>
+                <select value={newSide} onChange={(e) => setNewSide(e.target.value)}>
+                  <option value="Right">Right</option>
+                  <option value="Left">Left</option>
+                  <option value="Bilateral">Bilateral</option>
+                </select>
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button type="submit" disabled={creating} className="btn-primary flex-1 py-2.5 text-sm">
+                  {creating ? "Creating..." : "Create Patient"}
+                </button>
+                <button type="button" onClick={() => setShowAddModal(false)} className="btn-ghost px-4 py-2.5 text-sm">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

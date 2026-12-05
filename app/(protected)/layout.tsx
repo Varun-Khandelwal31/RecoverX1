@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getUser } from "../lib/auth";
+import { getUser, syncUserWithServer } from "../lib/auth";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 
@@ -15,14 +15,24 @@ export default function ProtectedLayout({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const user = getUser();
-    if (!user) {
-      router.push("/login");
-    } else if (user.role !== "patient") {
-      router.push("/doctor/dashboard");
-    } else {
-      setLoading(false);
+    let active = true;
+    async function verify() {
+      const serverUser = await syncUserWithServer();
+      const user = serverUser || getUser();
+      if (!active) return;
+
+      if (!user) {
+        router.push("/login");
+      } else if (user.role !== "patient") {
+        router.push("/doctor/dashboard");
+      } else {
+        setLoading(false);
+      }
     }
+    verify();
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   if (loading) {
@@ -35,17 +45,10 @@ export default function ProtectedLayout({
 
   return (
     <div className="min-h-screen" style={{ background: "var(--bg-page)" }}>
-      {/* Sidebar - fixed left */}
       <Sidebar />
-
-      {/* Main Content Area - pushed right by sidebar on desktop */}
       <div className="md:ml-[64px] lg:ml-[260px] flex flex-col min-h-screen">
         <Topbar />
-
-        {/* Main scrollable content */}
-        <main className="flex-1 p-6 md:p-8 relative z-10">
-          {children}
-        </main>
+        <main className="flex-1 p-6 md:p-8 relative z-10">{children}</main>
       </div>
     </div>
   );

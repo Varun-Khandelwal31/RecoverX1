@@ -193,9 +193,23 @@ export default function EmergencyPage() {
     );
   }, []);
 
-  // Load saved emergency contact from Supabase
+  // Load saved emergency contact from backend API
   useEffect(() => {
     async function load() {
+      try {
+        const res = await fetch("/api/emergency");
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && json.contact) {
+            setSavedContact({ name: json.contact.name, phone: json.contact.phone });
+            setContactName(json.contact.name);
+            setContactPhone(json.contact.phone);
+            return;
+          }
+        }
+      } catch {
+        // fallback to Supabase if configured
+      }
       const sb = getSupabase();
       if (!sb) return;
       const { data } = await sb
@@ -218,6 +232,15 @@ export default function EmergencyPage() {
   async function saveContact() {
     if (!contactName.trim() || !contactPhone.trim()) return;
     setSaving(true);
+    try {
+      await fetch("/api/emergency", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: contactName.trim(), phone: contactPhone.trim() }),
+      });
+    } catch {
+      // ignore
+    }
     const sb = getSupabase();
     if (sb) {
       await sb.from("emergency_contacts").upsert(

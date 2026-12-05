@@ -1,261 +1,256 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Plus, Search, ChevronDown, ChevronRight, Copy,
-  Edit2, Trash2, CheckCircle2, Clock, Users, FileText,
-  RotateCcw, Zap, Shield,
+  Plus, Search, ChevronDown, ChevronRight, Trash2,
+  CheckCircle2, Clock, Users, FileText, Zap, Shield, X,
 } from "lucide-react";
+import { subscribeToRealtime } from "../../lib/realtimeClient";
 
-/* ── Types ─────────────────────────────────────────────────────────── */
-type Exercise = { name: string; sets: number; reps: string; target: string; notes?: string };
+type Exercise = { name: string; key: string; sets: number; reps: number; targetAngle: number; frequency: string; notes?: string };
 type Protocol = {
-  id: string; name: string; category: string; duration: string;
+  id: string;
+  name: string;
+  category: string;
+  duration: string;
   level: "Beginner" | "Intermediate" | "Advanced";
-  patients: number; exercises: Exercise[]; description: string; tag: string;
+  exercises: Exercise[];
+  description: string;
+  tag: string;
 };
 
-/* ── Dummy data ─────────────────────────────────────────────────────── */
-const PROTOCOLS: Protocol[] = [
+type LivePrescription = {
+  id: string;
+  patient_id: string;
+  exercise_name: string;
+  exercise_key: string;
+  target_angle: number;
+  target_reps: number;
+  sets: number;
+  frequency: string;
+  notes: string;
+  created_at: string;
+};
+
+type PatientOption = { id: string; name: string; injury: string };
+
+const TEMPLATES: Protocol[] = [
   {
-    id: "proto-1", name: "ACL Post-Op Phase 1", category: "Knee", duration: "Weeks 1–4",
-    level: "Beginner", patients: 2, tag: "ACL",
-    description: "Gentle ROM restoration and quad activation. Focus on swelling management and basic weight-bearing.",
+    id: "proto-1",
+    name: "ACL & TKR Phase 1",
+    category: "Knee",
+    duration: "Weeks 1–4",
+    level: "Beginner",
+    tag: "Knee",
+    description: "Gentle ROM restoration and quad activation. Focus on swelling management and controlled flexion.",
     exercises: [
-      { name: "Heel Slides",            sets: 3, reps: "15",     target: "90° flexion" },
-      { name: "Quad Sets",              sets: 3, reps: "20",     target: "Full extension", notes: "Hold 5s" },
-      { name: "Straight Leg Raises",    sets: 3, reps: "10",     target: "30° elevation" },
-      { name: "Ankle Pumps",            sets: 5, reps: "20",     target: "Full ROM" },
-      { name: "Seated Knee Extension",  sets: 3, reps: "12",     target: "45°" },
+      { name: "Heel Slides", key: "heel-slides", sets: 3, reps: 12, targetAngle: 90, frequency: "2x daily" },
+      { name: "Quad Sets", key: "quad-sets", sets: 3, reps: 15, targetAngle: 0, frequency: "3x daily", notes: "Hold 5s" },
+      { name: "Straight Leg Raise", key: "straight-leg-raise", sets: 2, reps: 10, targetAngle: 45, frequency: "Daily" },
+      { name: "Seated Knee Flexion", key: "knee-flexion", sets: 3, reps: 12, targetAngle: 90, frequency: "Daily" },
     ],
   },
   {
-    id: "proto-2", name: "ACL Post-Op Phase 2", category: "Knee", duration: "Weeks 5–10",
-    level: "Intermediate", patients: 1, tag: "ACL",
-    description: "Progressive loading with hamstring focus, proprioception training, and closed-chain exercises.",
+    id: "proto-2",
+    name: "TKR Phase 2 Progression",
+    category: "Knee",
+    duration: "Weeks 5–10",
+    level: "Intermediate",
+    tag: "TKR",
+    description: "Progressive flexion targets up to 115° with eccentric control and stability.",
     exercises: [
-      { name: "Mini Squats",            sets: 4, reps: "15",     target: "60° flexion" },
-      { name: "Leg Press",              sets: 3, reps: "12",     target: "80% load" },
-      { name: "Step-Ups",               sets: 3, reps: "10/leg", target: "Step height 15cm" },
-      { name: "Hamstring Curls",        sets: 3, reps: "12",     target: "90°", notes: "Slow eccentric" },
-      { name: "Balance Board",          sets: 3, reps: "60s",    target: "Single leg" },
+      { name: "Seated Knee Flexion", key: "knee-flexion", sets: 3, reps: 15, targetAngle: 115, frequency: "2x daily" },
+      { name: "Heel Slides", key: "heel-slides", sets: 3, reps: 15, targetAngle: 110, frequency: "Daily" },
     ],
   },
   {
-    id: "proto-3", name: "TKR Recovery Standard", category: "Knee", duration: "Weeks 1–8",
-    level: "Beginner", patients: 1, tag: "TKR",
-    description: "Total knee replacement protocol. Pain-guided progression focusing on functional mobility.",
+    id: "proto-3",
+    name: "Rotator Cuff Mobility",
+    category: "Shoulder",
+    duration: "Weeks 6–12",
+    level: "Advanced",
+    tag: "Shoulder",
+    description: "Progressive shoulder abduction and overhead stabilization.",
     exercises: [
-      { name: "Passive ROM (CPM-sim)",  sets: 1, reps: "20 min", target: "70° at W2" },
-      { name: "Heel Prop Extension",    sets: 4, reps: "30 min", target: "Full extension" },
-      { name: "Seated Flexion Slides",  sets: 3, reps: "15",     target: "80° at W4" },
-      { name: "Short Arc Quads",        sets: 3, reps: "15",     target: "Terminal extension" },
-    ],
-  },
-  {
-    id: "proto-4", name: "Rotator Cuff — Advanced", category: "Shoulder", duration: "Weeks 7–12",
-    level: "Advanced", patients: 1, tag: "Shoulder",
-    description: "Rotator cuff strengthening with progressive theraband and overhead loading for athletes.",
-    exercises: [
-      { name: "External Rotation — Band", sets: 4, reps: "15",   target: "Full ROM" },
-      { name: "Scaption Raises",          sets: 3, reps: "12",   target: "90° elevation" },
-      { name: "PNF D1/D2 Patterns",       sets: 3, reps: "10",   target: "Full pattern", notes: "Diagonal patterns" },
-      { name: "Overhead Press — Light",   sets: 3, reps: "10",   target: "Full extension" },
-    ],
-  },
-  {
-    id: "proto-5", name: "Hip Replacement Phase 1", category: "Hip", duration: "Weeks 1–3",
-    level: "Beginner", patients: 1, tag: "THR",
-    description: "Early post-operative hip replacement program. Precautions: no flexion > 90°, no internal rotation.",
-    exercises: [
-      { name: "Ankle Pumps",            sets: 5, reps: "20",     target: "Full ROM" },
-      { name: "Heel Slides",            sets: 3, reps: "15",     target: "45° flexion max" },
-      { name: "Glute Squeezes",         sets: 4, reps: "20",     target: "Hold 5s" },
-      { name: "Abduction in Bed",       sets: 3, reps: "15",     target: "30° max" },
-      { name: "Bridging (Assisted)",    sets: 3, reps: "10",     target: "Full height", notes: "Pillow between knees" },
+      { name: "Shoulder Abduction", key: "shoulder-abduction", sets: 3, reps: 12, targetAngle: 110, frequency: "Daily" },
     ],
   },
 ];
 
-const ASSIGNMENTS = [
-  { patient: "Arjun Sharma",  protocol: "ACL Post-Op Phase 1", assigned: "May 8",  progress: 68, status: "active" },
-  { patient: "Meera Iyer",    protocol: "TKR Recovery Standard",assigned: "Apr 20", progress: 45, status: "active" },
-  { patient: "Rahul Verma",   protocol: "Rotator Cuff — Advanced",assigned:"Mar 12",progress: 91, status: "active" },
-  { patient: "Sunita Pillai", protocol: "Hip Replacement Phase 1",assigned:"May 25", progress: 22, status: "attention" },
-  { patient: "Karan Mehta",   protocol: "ACL Post-Op Phase 2",  assigned: "May 5",  progress: 54, status: "active" },
-];
-
-/* ── Sub-components ──────────────────────────────────────────────────── */
 const levelStyle: Record<string, { bg: string; color: string }> = {
   Beginner:     { bg: "var(--accent-light)",    color: "var(--accent-dark)" },
   Intermediate: { bg: "var(--primary-light)",   color: "var(--primary)" },
   Advanced:     { bg: "var(--danger-light)",     color: "var(--danger)" },
 };
 
-function ProtocolCard({ p }: { p: Protocol }) {
-  const [open, setOpen] = useState(false);
-  const lv = levelStyle[p.level];
-
-  return (
-    <div style={{
-      background: "#fff", border: "1px solid var(--border)", borderRadius: "var(--r-xl)",
-      boxShadow: "var(--shadow-card)", overflow: "hidden", transition: "box-shadow 0.22s",
-    }}>
-      {/* Header */}
-      <div
-        style={{ padding: "20px 22px", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}
-        onClick={() => setOpen(o => !o)}
-      >
-        <div style={{ flex: 1 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-            <div style={{ width: 36, height: 36, borderRadius: "var(--r-md)", background: "var(--secondary-light)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <FileText style={{ width: 16, height: 16, color: "var(--secondary)" }} />
-            </div>
-            <div>
-              <h3 style={{ fontFamily: "var(--font-display)", fontSize: 15, fontWeight: 700, color: "var(--text-1)", lineHeight: 1 }}>
-                {p.name}
-              </h3>
-              <span style={{ fontSize: 11, color: "var(--text-3)" }}>{p.category} · {p.duration}</span>
-            </div>
-          </div>
-          <p style={{ fontSize: 12, color: "var(--text-2)", lineHeight: 1.6, maxWidth: 460 }}>{p.description}</p>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10, marginLeft: 24 }}>
-          <div style={{ display: "flex", gap: 6 }}>
-            <span style={{ background: lv.bg, color: lv.color, padding: "3px 10px", borderRadius: 9999, fontSize: 11, fontWeight: 600 }}>
-              {p.level}
-            </span>
-            <span style={{ background: "var(--bg-subtle)", color: "var(--text-3)", padding: "3px 10px", borderRadius: 9999, fontSize: 11, fontWeight: 500 }}>
-              {p.tag}
-            </span>
-          </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <span style={{ fontSize: 12, color: "var(--text-3)", display: "flex", alignItems: "center", gap: 4 }}>
-              <Users style={{ width: 12, height: 12 }} /> {p.patients} patient{p.patients !== 1 ? "s" : ""}
-            </span>
-            {open
-              ? <ChevronDown style={{ width: 16, height: 16, color: "var(--text-3)" }} />
-              : <ChevronRight style={{ width: 16, height: 16, color: "var(--text-3)" }} />
-            }
-          </div>
-        </div>
-      </div>
-
-      {/* Exercise List (collapsible) */}
-      {open && (
-        <div style={{ borderTop: "1px solid var(--border)", background: "var(--bg-subtle)" }}>
-          <div style={{ padding: "16px 22px 6px" }}>
-            <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--text-3)", marginBottom: 10 }}>
-              Exercises ({p.exercises.length})
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {p.exercises.map((ex, i) => (
-                <div key={i} style={{
-                  background: "#fff", border: "1px solid var(--border)", borderRadius: "var(--r-md)",
-                  padding: "12px 16px", display: "flex", alignItems: "center", gap: 16,
-                }}>
-                  <div style={{
-                    width: 24, height: 24, borderRadius: "50%",
-                    background: "var(--primary-light)", border: "1px solid var(--primary-mid)",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    fontSize: 11, fontWeight: 700, color: "var(--primary)", flexShrink: 0,
-                  }}>
-                    {i + 1}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-1)" }}>{ex.name}</span>
-                    {ex.notes && <span style={{ fontSize: 11, color: "var(--text-3)", marginLeft: 8, fontStyle: "italic" }}>{ex.notes}</span>}
-                  </div>
-                  <div style={{ display: "flex", gap: 16, fontSize: 12, color: "var(--text-2)" }}>
-                    <span><strong style={{ color: "var(--text-1)", fontFamily: "var(--font-data)" }}>{ex.sets}</strong> sets</span>
-                    <span><strong style={{ color: "var(--text-1)", fontFamily: "var(--font-data)" }}>{ex.reps}</strong> reps</span>
-                    <span style={{ background: "var(--accent-light)", color: "var(--accent-dark)", padding: "2px 8px", borderRadius: 9999, fontSize: 11, fontWeight: 500 }}>
-                      🎯 {ex.target}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Action row */}
-          <div style={{ display: "flex", gap: 8, padding: "14px 22px", justifyContent: "flex-end" }}>
-            {[
-              { label: "Assign to Patient", icon: Users,      primary: true  },
-              { label: "Duplicate",         icon: Copy,       primary: false },
-              { label: "Edit",              icon: Edit2,      primary: false },
-              { label: "Delete",            icon: Trash2,     primary: false, danger: true },
-            ].map(({ label, icon: Icon, primary, danger }) => (
-              <button
-                key={label}
-                style={{
-                  display: "flex", alignItems: "center", gap: 6,
-                  padding: "8px 16px", borderRadius: "var(--r-full)", fontSize: 12, fontWeight: 600, cursor: "pointer",
-                  background: primary ? "var(--secondary)" : danger ? "transparent" : "transparent",
-                  color: primary ? "#fff" : danger ? "var(--danger)" : "var(--text-2)",
-                  border: `1px solid ${primary ? "var(--secondary)" : danger ? "rgba(217,64,64,0.30)" : "var(--border)"}`,
-                  transition: "all 0.15s",
-                }}
-                onMouseEnter={e => { if (!primary) e.currentTarget.style.background = danger ? "var(--danger-light)" : "var(--bg-hover)"; }}
-                onMouseLeave={e => { if (!primary) e.currentTarget.style.background = "transparent"; }}
-              >
-                <Icon style={{ width: 12, height: 12 }} /> {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ── Main Page ───────────────────────────────────────────────────────── */
 export default function PrescriptionsPage() {
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<"protocols" | "assignments">("protocols");
+  const [tab, setTab] = useState<"protocols" | "assignments">("assignments");
+  const [openProtoId, setOpenProtoId] = useState<string | null>("proto-1");
+  const [patients, setPatients] = useState<PatientOption[]>([]);
+  const [prescriptions, setPrescriptions] = useState<LivePrescription[]>([]);
+  const [toast, setToast] = useState("");
 
-  const filtered = PROTOCOLS.filter(p =>
-    p.name.toLowerCase().includes(search.toLowerCase()) ||
-    p.category.toLowerCase().includes(search.toLowerCase()) ||
-    p.tag.toLowerCase().includes(search.toLowerCase())
+  const [showAssignModal, setShowAssignModal] = useState(false);
+  const [selectedPatientId, setSelectedPatientId] = useState("demo-patient-001");
+  const [exerciseKey, setExerciseKey] = useState("knee-flexion");
+  const [exerciseName, setExerciseName] = useState("Seated Knee Flexion");
+  const [targetAngle, setTargetAngle] = useState(95);
+  const [targetReps, setTargetReps] = useState(12);
+  const [setsCount, setSetsCount] = useState(3);
+  const [frequency, setFrequency] = useState("2x daily");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const loadData = useCallback(async () => {
+    try {
+      const [pRes, rxRes] = await Promise.all([
+        fetch("/api/patients", { cache: "no-store" }),
+        fetch("/api/prescriptions?patientId=all", { cache: "no-store" }),
+      ]);
+      if (pRes.ok) {
+        const pData = await pRes.json();
+        if (pData.success && Array.isArray(pData.patients)) {
+          setPatients(pData.patients);
+        }
+      }
+      if (rxRes.ok) {
+        const rData = await rxRes.json();
+        if (rData.success && Array.isArray(rData.prescriptions)) {
+          setPrescriptions(rData.prescriptions);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+    const unsub = subscribeToRealtime(["prescription", "profile"], () => loadData());
+    return () => unsub();
+  }, [loadData]);
+
+  const patientNameMap = Object.fromEntries(patients.map((p) => [p.id, p.name]));
+
+  const notifyToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 2800);
+  };
+
+  async function assignTemplateToPatient(proto: Protocol) {
+    setSaving(true);
+    try {
+      for (const ex of proto.exercises) {
+        await fetch("/api/prescriptions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patient_id: selectedPatientId,
+            exercise_name: ex.name,
+            exercise_key: ex.key,
+            target_angle: ex.targetAngle,
+            target_reps: ex.reps,
+            sets: ex.sets,
+            frequency: ex.frequency,
+            notes: ex.notes || proto.name,
+          }),
+        });
+      }
+      await loadData();
+      setTab("assignments");
+      notifyToast(`Assigned ${proto.name} to ${patientNameMap[selectedPatientId] || "patient"} ✓`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateCustom(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await fetch("/api/prescriptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patient_id: selectedPatientId,
+          exercise_name: exerciseName,
+          exercise_key: exerciseKey,
+          target_angle: targetAngle,
+          target_reps: targetReps,
+          sets: setsCount,
+          frequency,
+          notes,
+        }),
+      });
+      if (res.ok) {
+        setShowAssignModal(false);
+        setNotes("");
+        await loadData();
+        notifyToast("Prescription saved & synced live ✓");
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    const res = await fetch(`/api/prescriptions?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok) {
+      setPrescriptions((prev) => prev.filter((p) => p.id !== id));
+      notifyToast("Prescription removed");
+    }
+  }
+
+  const filteredTemplates = TEMPLATES.filter(
+    (p) =>
+      p.name.toLowerCase().includes(search.toLowerCase()) ||
+      p.category.toLowerCase().includes(search.toLowerCase()) ||
+      p.tag.toLowerCase().includes(search.toLowerCase())
   );
+
+  const filteredAssignments = prescriptions.filter((a) => {
+    const pName = patientNameMap[a.patient_id] || a.patient_id;
+    return (
+      pName.toLowerCase().includes(search.toLowerCase()) ||
+      a.exercise_name.toLowerCase().includes(search.toLowerCase())
+    );
+  });
 
   return (
     <div className="animate-in fade-in duration-500 max-w-7xl mx-auto flex flex-col gap-8 pb-12">
-
-      {/* ── Header ── */}
-      <section style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <section style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div>
           <h2 style={{ fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 800, color: "var(--text-1)", marginBottom: 4 }}>
             Prescriptions & Protocols
           </h2>
           <p style={{ fontSize: 14, color: "var(--text-2)" }}>
-            Manage exercise protocols and assign them to your patients.
+            Assign live exercise targets that sync immediately to each patient&apos;s dashboard.
           </p>
         </div>
-        <button
-          style={{
-            display: "flex", alignItems: "center", gap: 8,
-            background: "var(--secondary)", color: "#fff",
-            border: "none", borderRadius: "var(--r-full)",
-            padding: "11px 22px", fontSize: 14, fontWeight: 600,
-            cursor: "pointer", boxShadow: "0 4px 16px rgba(91,110,245,0.30)",
-            transition: "all 0.2s",
-          }}
-          onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-1px)"; e.currentTarget.style.boxShadow = "0 6px 20px rgba(91,110,245,0.40)"; }}
-          onMouseLeave={e => { e.currentTarget.style.transform = ""; e.currentTarget.style.boxShadow = "0 4px 16px rgba(91,110,245,0.30)"; }}
-        >
-          <Plus style={{ width: 16, height: 16 }} /> New Protocol
-        </button>
+        <div className="flex items-center gap-3">
+          {toast && <span className="badge badge-green text-xs">{toast}</span>}
+          <button
+            onClick={() => setShowAssignModal(true)}
+            style={{
+              display: "flex", alignItems: "center", gap: 8,
+              background: "var(--secondary)", color: "#fff",
+              border: "none", borderRadius: "var(--r-full)",
+              padding: "11px 22px", fontSize: 14, fontWeight: 600,
+              cursor: "pointer", boxShadow: "0 4px 16px rgba(91,110,245,0.30)",
+            }}
+          >
+            <Plus style={{ width: 16, height: 16 }} /> New Prescription
+          </button>
+        </div>
       </section>
 
-      {/* ── Summary Stats ── */}
       <section style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16 }}>
         {[
-          { label: "Total Protocols",    value: PROTOCOLS.length,  icon: FileText,    color: "blue" },
-          { label: "Active Assignments", value: ASSIGNMENTS.filter(a => a.status === "active").length, icon: CheckCircle2, color: "green" },
-          { label: "Avg Completion",     value: `${Math.round(ASSIGNMENTS.reduce((s, a) => s + a.progress, 0) / ASSIGNMENTS.length)}%`, icon: Zap, color: "purple" },
-          { label: "Needs Review",       value: ASSIGNMENTS.filter(a => a.status === "attention").length, icon: Shield, color: "amber" },
+          { label: "Protocol Templates", value: TEMPLATES.length, icon: FileText, color: "blue" },
+          { label: "Live Prescriptions", value: prescriptions.length, icon: CheckCircle2, color: "green" },
+          { label: "Patients Covered", value: new Set(prescriptions.map((p) => p.patient_id)).size, icon: Zap, color: "purple" },
+          { label: "Registered Patients", value: patients.length, icon: Shield, color: "amber" },
         ].map(({ label, value, icon: Icon, color }) => {
           const palette: Record<string, { bg: string; icon: string; border: string }> = {
             blue:   { bg: "var(--primary-light)",   icon: "var(--primary)",   border: "rgba(26,110,189,0.18)" },
@@ -276,58 +271,113 @@ export default function PrescriptionsPage() {
         })}
       </section>
 
-      {/* ── Tabs ── */}
-      <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--border)" }}>
-        {(["protocols", "assignments"] as const).map(t => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            style={{
-              padding: "10px 24px", fontSize: 14, fontWeight: 600, cursor: "pointer",
-              background: "transparent", border: "none",
-              borderBottom: `2px solid ${tab === t ? "var(--secondary)" : "transparent"}`,
-              color: tab === t ? "var(--secondary)" : "var(--text-3)",
-              textTransform: "capitalize", transition: "all 0.15s",
-            }}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, borderBottom: "1px solid var(--border)" }}>
+        <div style={{ display: "flex" }}>
+          {(["assignments", "protocols"] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              style={{
+                padding: "10px 24px", fontSize: 14, fontWeight: 600, cursor: "pointer",
+                background: "transparent", border: "none",
+                borderBottom: `2px solid ${tab === t ? "var(--secondary)" : "transparent"}`,
+                color: tab === t ? "var(--secondary)" : "var(--text-3)",
+              }}
+            >
+              {t === "assignments" ? `👥 Live Assignments (${prescriptions.length})` : `📋 Clinical Templates (${TEMPLATES.length})`}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 pb-2">
+          <span className="text-xs font-semibold text-[var(--text-3)]">Target Patient:</span>
+          <select
+            value={selectedPatientId}
+            onChange={(e) => setSelectedPatientId(e.target.value)}
+            className="text-xs rounded-full border border-[var(--border)] px-3 py-1.5 bg-white"
           >
-            {t === "protocols" ? `📋 Protocols (${PROTOCOLS.length})` : `👥 Active Assignments (${ASSIGNMENTS.length})`}
-          </button>
-        ))}
+            {patients.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      {/* ── Protocols Tab ── */}
+      <div style={{ position: "relative" }}>
+        <Search style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "var(--text-3)" }} />
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search exercises or patients..."
+          style={{ paddingLeft: "42px" }}
+        />
+      </div>
+
       {tab === "protocols" && (
-        <>
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-            <div style={{ flex: 1, position: "relative" }}>
-              <Search style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", width: 16, height: 16, color: "var(--text-3)" }} />
-              <input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search protocols by name, category, or tag..."
-                style={{ paddingLeft: "42px !important" } as React.CSSProperties}
-              />
-            </div>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            {filtered.map(p => <ProtocolCard key={p.id} p={p} />)}
-          </div>
-          {filtered.length === 0 && (
-            <div style={{ textAlign: "center", padding: "60px 0", color: "var(--text-3)" }}>
-              <FileText style={{ width: 40, height: 40, margin: "0 auto 12px", opacity: 0.4 }} />
-              <p>No protocols found.</p>
-            </div>
-          )}
-        </>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {filteredTemplates.map((p) => {
+            const open = openProtoId === p.id;
+            const lv = levelStyle[p.level];
+            return (
+              <div key={p.id} style={{ background: "#fff", border: "1px solid var(--border)", borderRadius: "var(--r-xl)", boxShadow: "var(--shadow-card)", overflow: "hidden" }}>
+                <div
+                  style={{ padding: "20px 22px", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}
+                  onClick={() => setOpenProtoId(open ? null : p.id)}
+                >
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+                      <div style={{ width: 36, height: 36, borderRadius: "var(--r-md)", background: "var(--secondary-light)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <FileText style={{ width: 16, height: 16, color: "var(--secondary)" }} />
+                      </div>
+                      <div>
+                        <h3 style={{ fontFamily: "var(--font-display)", fontSize: 15, fontWeight: 700, color: "var(--text-1)" }}>{p.name}</h3>
+                        <span style={{ fontSize: 11, color: "var(--text-3)" }}>{p.category} · {p.duration}</span>
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--text-2)", lineHeight: 1.6, maxWidth: 460 }}>{p.description}</p>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ background: lv.bg, color: lv.color, padding: "3px 10px", borderRadius: 9999, fontSize: 11, fontWeight: 600 }}>{p.level}</span>
+                    {open ? <ChevronDown className="w-4 h-4 text-[var(--text-3)]" /> : <ChevronRight className="w-4 h-4 text-[var(--text-3)]" />}
+                  </div>
+                </div>
+
+                {open && (
+                  <div style={{ borderTop: "1px solid var(--border)", background: "var(--bg-subtle)", padding: "16px 22px" }}>
+                    <div className="space-y-2 mb-4">
+                      {p.exercises.map((ex, i) => (
+                        <div key={i} className="bg-white border border-[var(--border)] rounded-lg px-4 py-2.5 flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[var(--text-1)]">{i + 1}. {ex.name}</span>
+                          <span className="font-data text-[var(--primary)]">
+                            {ex.sets} × {ex.reps} reps · Target {ex.targetAngle}° ({ex.frequency})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        onClick={() => assignTemplateToPatient(p)}
+                        disabled={saving}
+                        className="btn-primary px-5 py-2 text-xs inline-flex items-center gap-1.5"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        Assign Full Protocol to {patientNameMap[selectedPatientId] || "Patient"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
 
-      {/* ── Assignments Tab ── */}
       {tab === "assignments" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: "0 8px" }}>
             <thead>
               <tr>
-                {["Patient", "Protocol", "Assigned", "Completion", "Status", "Actions"].map(h => (
+                {["Patient", "Exercise", "Target Angle", "Volume", "Frequency", "Assigned", "Actions"].map((h) => (
                   <th key={h} style={{ padding: "0 16px 8px", textAlign: "left", fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--text-3)" }}>
                     {h}
                   </th>
@@ -335,54 +385,119 @@ export default function PrescriptionsPage() {
               </tr>
             </thead>
             <tbody>
-              {ASSIGNMENTS.map((a, i) => (
-                <tr key={i}>
+              {filteredAssignments.map((a) => (
+                <tr key={a.id}>
                   <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", borderLeft: "1px solid var(--border)", borderRadius: "var(--r-md) 0 0 var(--r-md)" }}>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text-1)" }}>{a.patient}</span>
-                  </td>
-                  <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
-                    <span style={{ fontSize: 13, color: "var(--text-2)" }}>{a.protocol}</span>
-                  </td>
-                  <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
-                    <span style={{ fontSize: 12, fontFamily: "var(--font-data)", color: "var(--text-3)", display: "flex", alignItems: "center", gap: 4 }}>
-                      <Clock style={{ width: 12, height: 12 }} />{a.assigned}
+                    <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text-1)" }}>
+                      {patientNameMap[a.patient_id] || a.patient_id}
                     </span>
                   </td>
-                  <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", minWidth: 160 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <div style={{ flex: 1, height: 6, background: "var(--bg-subtle)", borderRadius: 9999, overflow: "hidden" }}>
-                        <div style={{
-                          height: "100%", width: `${a.progress}%`,
-                          background: a.progress >= 85 ? "var(--accent)" : a.progress >= 50 ? "var(--primary)" : "var(--warn)",
-                          borderRadius: 9999, transition: "width 0.6s",
-                        }} />
-                      </div>
-                      <span style={{ fontSize: 12, fontFamily: "var(--font-data)", fontWeight: 600, color: "var(--text-2)", minWidth: 32 }}>{a.progress}%</span>
-                    </div>
-                  </td>
                   <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
-                    <span style={{
-                      background: a.status === "active" ? "var(--accent-light)" : "var(--warn-light)",
-                      color: a.status === "active" ? "var(--accent-dark)" : "var(--warn)",
-                      padding: "3px 10px", borderRadius: 9999, fontSize: 11, fontWeight: 600,
-                    }}>
-                      {a.status === "active" ? "Active" : "Needs Attention"}
+                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-1)" }}>{a.exercise_name}</span>
+                    {a.notes && <div className="text-[11px] text-[var(--text-3)]">{a.notes}</div>}
+                  </td>
+                  <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", fontFamily: "var(--font-data)", color: "var(--primary)", fontWeight: 600 }}>
+                    {a.target_angle}°
+                  </td>
+                  <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", fontSize: 13 }}>
+                    {a.sets} × {a.target_reps} reps
+                  </td>
+                  <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", fontSize: 12 }}>
+                    <span className="badge badge-green">{a.frequency}</span>
+                  </td>
+                  <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", fontSize: 12, color: "var(--text-3)" }}>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      {new Date(a.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                     </span>
                   </td>
                   <td style={{ padding: "14px 16px", background: "#fff", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", borderRight: "1px solid var(--border)", borderRadius: "0 var(--r-md) var(--r-md) 0" }}>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <button title="Modify Protocol" style={{ padding: "5px 8px", borderRadius: "var(--r-sm)", border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--text-3)" }}>
-                        <Edit2 style={{ width: 12, height: 12 }} />
-                      </button>
-                      <button title="Reset Progress" style={{ padding: "5px 8px", borderRadius: "var(--r-sm)", border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--text-3)" }}>
-                        <RotateCcw style={{ width: 12, height: 12 }} />
-                      </button>
-                    </div>
+                    <button
+                      onClick={() => handleDelete(a.id)}
+                      title="Delete Prescription"
+                      style={{ padding: "6px 10px", borderRadius: "var(--r-sm)", border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--danger)" }}
+                    >
+                      <Trash2 style={{ width: 13, height: 13 }} />
+                    </button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {showAssignModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="card max-w-md w-full p-6 bg-white border border-[var(--border)]">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-display font-bold text-lg text-[var(--text-1)]">New Custom Prescription</h3>
+              <button onClick={() => setShowAssignModal(false)}><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={handleCreateCustom} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Patient</label>
+                <select value={selectedPatientId} onChange={(e) => setSelectedPatientId(e.target.value)}>
+                  {patients.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name} — {p.injury}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Exercise</label>
+                <select
+                  value={exerciseKey}
+                  onChange={(e) => {
+                    setExerciseKey(e.target.value);
+                    const names: Record<string, string> = {
+                      "knee-flexion": "Seated Knee Flexion",
+                      "heel-slides": "Heel Slides",
+                      "straight-leg-raise": "Straight Leg Raise",
+                      "quad-sets": "Quad Sets",
+                      "shoulder-abduction": "Shoulder Abduction",
+                    };
+                    setExerciseName(names[e.target.value] || "Seated Knee Flexion");
+                  }}
+                >
+                  <option value="knee-flexion">Seated Knee Flexion</option>
+                  <option value="heel-slides">Heel Slides</option>
+                  <option value="straight-leg-raise">Straight Leg Raise</option>
+                  <option value="quad-sets">Quad Sets</option>
+                  <option value="shoulder-abduction">Shoulder Abduction</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Target °</label>
+                  <input type="number" value={targetAngle} onChange={(e) => setTargetAngle(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Reps</label>
+                  <input type="number" value={targetReps} onChange={(e) => setTargetReps(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Sets</label>
+                  <input type="number" value={setsCount} onChange={(e) => setSetsCount(Number(e.target.value))} />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Frequency</label>
+                <input value={frequency} onChange={(e) => setFrequency(e.target.value)} />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-2)] mb-1">Notes</label>
+                <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Hold 3s at peak bend" />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button type="submit" disabled={saving} className="btn-primary flex-1 py-2.5 text-sm">
+                  {saving ? "Saving..." : "Assign Exercise"}
+                </button>
+                <button type="button" onClick={() => setShowAssignModal(false)} className="btn-ghost px-4 py-2.5 text-sm">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

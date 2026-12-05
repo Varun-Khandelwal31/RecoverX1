@@ -18,6 +18,8 @@ export default function SignupPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [strength, setStrength] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     let s = 0;
@@ -28,31 +30,64 @@ export default function SignupPage() {
     setStrength(s);
   }, [password]);
 
-  const handleSignup = (e: React.FormEvent) => {
+  const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (password !== confirmPassword) {
-      alert("Passwords do not match");
+      setError("Passwords do not match. Please verify.");
       return;
     }
     if (!agreed) {
-      alert("Please agree to the medical disclaimer");
+      setError("Please agree to the medical disclaimer before continuing.");
       return;
     }
+    setError(null);
+    setIsLoading(true);
 
-    // Save the new user to localStorage
-    saveUser({
-      id: `user-${Date.now()}`,
-      name: fullName.trim() || (role === "doctor" ? "Dr. New User" : "New User"),
-      email: email.trim(),
-      role,
-      week: 1,
-    });
+    try {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: fullName.trim(),
+          email: email.trim(),
+          password,
+          role,
+        }),
+      });
 
-    // Role-based redirect
-    if (role === "doctor") {
-      router.push("/doctor/dashboard");
-    } else {
-      router.push("/onboarding");
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setError(data.error || "Signup failed. Please try a different email.");
+        setIsLoading(false);
+        return;
+      }
+
+      // Save user to client store
+      saveUser(data.user);
+
+      // Role-based redirect
+      if (role === "doctor") {
+        router.push("/doctor/dashboard");
+      } else {
+        router.push("/onboarding");
+      }
+    } catch (err) {
+      console.error("Signup network error:", err);
+      // Fallback
+      saveUser({
+        id: `user-${Date.now()}`,
+        name: fullName.trim() || (role === "doctor" ? "Dr. New User" : "New User"),
+        email: email.trim(),
+        role,
+        week: 1,
+      });
+      if (role === "doctor") {
+        router.push("/doctor/dashboard");
+      } else {
+        router.push("/onboarding");
+      }
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -218,12 +253,20 @@ export default function SignupPage() {
               </label>
             </div>
 
+            {error && (
+              <div className="p-3.5 rounded-lg bg-[var(--danger-light)] border border-[var(--danger)]/30 text-[var(--danger)] text-xs font-medium flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--danger)] flex-shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
             <button
               type="submit"
-              className="w-full btn-primary flex justify-center py-4 text-base"
+              disabled={isLoading}
+              className="w-full btn-primary flex justify-center py-4 text-base disabled:opacity-60 cursor-pointer"
               style={role === "doctor" ? { background: "var(--secondary)" } : {}}
             >
-              {role === "doctor" ? "Create Doctor Account →" : "Create Account →"}
+              {isLoading ? "Creating Account..." : role === "doctor" ? "Create Doctor Account →" : "Create Account →"}
             </button>
           </form>
 

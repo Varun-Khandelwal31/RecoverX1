@@ -176,5 +176,18 @@ export function saveLocalSession(session: Record<string, unknown>) {
   localStorage.setItem("recoverx-session-completed", String(Date.now()));
   localStorage.setItem("antigravity-session-completed", String(Date.now()));
   window.dispatchEvent(new CustomEvent("session-completed"));
+
+  // Also send to backend database API
+  try {
+    fetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(session),
+    }).catch((err) => {
+      console.warn("Backend session sync:", err);
+    });
+  } catch {
+    // ignore
+  }
 }
 

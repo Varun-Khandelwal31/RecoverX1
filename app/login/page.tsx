@@ -16,61 +16,138 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) {
       setError("Please fill in all fields.");
       return;
     }
     setError(null);
+    setIsLoading(true);
 
-    // Derive a display name from the email if no name stored
-    const derivedName = name.trim() || email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password, role }),
+      });
 
-    // Save login session to localStorage
-    saveUser({
-      id: `user-${email.replace(/\W/g, "")}`,
-      name: derivedName,
-      email: email.trim(),
-      role,
-      week: 1,
-    });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setError(data.error || "Login failed. Please check your credentials.");
+        setIsLoading(false);
+        return;
+      }
 
-    // Role-based redirect
-    if (role === "doctor") {
-      router.push("/doctor/dashboard");
-    } else {
-      router.push("/dashboard");
+      // Save user to client state
+      saveUser(data.user);
+
+      // Role-based redirect
+      if (data.user.role === "doctor" || role === "doctor") {
+        router.push("/doctor/dashboard");
+      } else {
+        router.push("/dashboard");
+      }
+    } catch (err) {
+      console.error("Login request error:", err);
+      // Fallback in case of network issue
+      const derivedName = name.trim() || email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+      saveUser({
+        id: `user-${email.replace(/\W/g, "")}`,
+        name: derivedName,
+        email: email.trim(),
+        role,
+        week: 1,
+      });
+      if (role === "doctor") {
+        router.push("/doctor/dashboard");
+      } else {
+        router.push("/dashboard");
+      }
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  const handleDemoPatient = () => {
-    saveUser({
-      id: "demo-patient-001",
-      name: "Arjun Sharma",
-      email: "arjun@recoverx.health",
-      role: "patient",
-      surgeryType: "Total Knee Replacement",
-      surgeryDate: "2026-05-01",
-      side: "Right",
-      surgeon: "Dr. Meera Kapoor",
-      hospital: "Apollo Orthopaedic Centre",
-      week: 3,
-      plan: "pro",
-      accessCode: "RX-2026",
-    });
+  const handleDemoPatient = async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "arjun@recoverx.health", password: "password123", role: "patient" }),
+      });
+      const data = await res.json();
+      if (data.success && data.user) {
+        saveUser(data.user);
+      } else {
+        saveUser({
+          id: "demo-patient-001",
+          name: "Arjun Sharma",
+          email: "arjun@recoverx.health",
+          role: "patient",
+          surgeryType: "Total Knee Replacement",
+          surgeryDate: "2026-05-01",
+          side: "Right",
+          surgeon: "Dr. Meera Kapoor",
+          hospital: "Apollo Orthopaedic Centre",
+          week: 3,
+          plan: "pro",
+          accessCode: "RX-2026",
+        });
+      }
+    } catch {
+      saveUser({
+        id: "demo-patient-001",
+        name: "Arjun Sharma",
+        email: "arjun@recoverx.health",
+        role: "patient",
+        surgeryType: "Total Knee Replacement",
+        surgeryDate: "2026-05-01",
+        side: "Right",
+        surgeon: "Dr. Meera Kapoor",
+        hospital: "Apollo Orthopaedic Centre",
+        week: 3,
+        plan: "pro",
+        accessCode: "RX-2026",
+      });
+    }
     router.push("/dashboard");
   };
 
-  const handleDemoDoctor = () => {
-    saveUser({
-      id: "demo-doctor-001",
-      name: "Dr. Meera Kapoor",
-      email: "dr.meera@recoverx.health",
-      role: "doctor",
-      week: 1,
-    });
+  const handleDemoDoctor = async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "dr.meera@recoverx.health", password: "password123", role: "doctor" }),
+      });
+      const data = await res.json();
+      if (data.success && data.user) {
+        saveUser(data.user);
+      } else {
+        saveUser({
+          id: "demo-doctor-001",
+          name: "Dr. Meera Kapoor",
+          email: "dr.meera@recoverx.health",
+          role: "doctor",
+          week: 1,
+        });
+      }
+    } catch {
+      saveUser({
+        id: "demo-doctor-001",
+        name: "Dr. Meera Kapoor",
+        email: "dr.meera@recoverx.health",
+        role: "doctor",
+        week: 1,
+      });
+    }
     router.push("/doctor/dashboard");
   };
 
@@ -247,10 +324,11 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              className="w-full btn-primary flex justify-center py-4"
+              disabled={isLoading}
+              className="w-full btn-primary flex justify-center py-4 disabled:opacity-60 cursor-pointer"
               style={role === "doctor" ? { background: "var(--secondary)" } : {}}
             >
-              Sign In as {role === "doctor" ? "Doctor" : "Patient"}
+              {isLoading ? "Signing In..." : `Sign In as ${role === "doctor" ? "Doctor" : "Patient"}`}
             </button>
           </form>
 

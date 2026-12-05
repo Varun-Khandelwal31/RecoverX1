@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { getUser } from "../../lib/auth";
+import { subscribeToRealtime } from "../../lib/realtimeClient";
 import Link from "next/link";
 import {
   Users, TrendingUp, AlertTriangle, CheckCircle2,
@@ -240,12 +241,34 @@ const statusStyle: Record<string, { label: string; bg: string; color: string }> 
 /* ── Main page ───────────────────────────────────────────────────────── */
 export default function DoctorDashboard() {
   const [selectedFilter, setSelectedFilter] = useState("all");
-  const [doctorName, setDoctorName] = useState("Dr. Nair");
+  const [doctorName, setDoctorName] = useState("Dr. Meera Kapoor");
   const [accessCode, setAccessCode] = useState("");
   const [accessError, setAccessError] = useState("");
   const [linkedPatient, setLinkedPatient] = useState<LinkedPatient | null>(null);
   const [savedPatients, setSavedPatients] = useState<LinkedPatient[]>([]);
   const [showLiveReport, setShowLiveReport] = useState(false);
+  const [patientsList, setPatientsList] = useState(PATIENTS);
+  const [appointmentsList, setAppointmentsList] = useState(APPOINTMENTS);
+
+  const refreshDoctorFeed = useCallback(() => {
+    fetch("/api/patients", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.patients?.length > 0) {
+          setPatientsList(data.patients);
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/appointments", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.appointments?.length > 0) {
+          setAppointmentsList(data.appointments);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const user = getUser();
@@ -253,23 +276,58 @@ export default function DoctorDashboard() {
       setDoctorName(user.name);
     }
     setSavedPatients(readSavedPatients());
-  }, []);
+    refreshDoctorFeed();
+
+    const unsub = subscribeToRealtime(
+      ["session", "checkin", "appointment", "profile", "report"],
+      () => refreshDoctorFeed()
+    );
+    return () => unsub();
+  }, [refreshDoctorFeed]);
 
   const filtered = selectedFilter === "all"
-    ? PATIENTS
-    : PATIENTS.filter(p => p.status === selectedFilter);
+    ? patientsList
+    : patientsList.filter(p => p.status === selectedFilter);
 
-  const atRisk    = PATIENTS.filter(p => p.status === "at-risk").length;
-  const attention = PATIENTS.filter(p => p.status === "attention").length;
-  const onTrack   = PATIENTS.filter(p => ["on-track", "excellent"].includes(p.status)).length;
-  const avgAdherence = Math.round(PATIENTS.reduce((s, p) => s + p.adherence, 0) / PATIENTS.length);
+  const atRisk    = patientsList.filter(p => p.status === "at-risk").length;
+  const attention = patientsList.filter(p => p.status === "attention").length;
+  const onTrack   = patientsList.filter(p => ["on-track", "excellent"].includes(p.status)).length;
+  const avgAdherence = Math.round(patientsList.reduce((s, p) => s + p.adherence, 0) / (patientsList.length || 1));
   const linkedPatientSaved = linkedPatient
     ? savedPatients.some(patient => normalizeAccessCode(patient.code) === normalizeAccessCode(linkedPatient.code))
     : false;
 
-  function handleAccessSubmit(overrideCode?: string) {
+  async function handleAccessSubmit(overrideCode?: string) {
     const rawCode = overrideCode || accessCode;
     const entered = normalizeAccessCode(rawCode);
+    if (!entered) {
+      setLinkedPatient(null);
+      setAccessError("Enter a patient access code (e.g. RX-2026).");
+      return;
+    }
+
+    // 1. Lookup against real server database first
+    try {
+      const res = await fetch(`/api/patients?accessCode=${encodeURIComponent(rawCode)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.patient) {
+          const p = data.patient;
+          setAccessError("");
+          setShowLiveReport(false);
+          setLinkedPatient({
+            code: p.accessCode || formatAccessCode(rawCode),
+            name: p.name,
+            surgeryType: p.injury,
+            week: String(p.week),
+          });
+          return;
+        }
+      }
+    } catch {
+      // fallback to local check
+    }
+
     const stored = normalizeAccessCode(
       window.localStorage.getItem("recoverx_access_code") ||
       window.localStorage.getItem("recoverx-access-code") ||
@@ -277,9 +335,8 @@ export default function DoctorDashboard() {
       "RX2026"
     );
 
-    // Support RX2026 demo code, stored code, or matches
     const isDemoCode = entered === "RX2026" || entered === "DEMO01" || entered === "PAT001";
-    if (!entered || (!isDemoCode && entered !== stored)) {
+    if (!isDemoCode && entered !== stored) {
       setLinkedPatient(null);
       setAccessError("Code not found. Enter demo code RX-2026 or ask your patient.");
       return;
@@ -330,7 +387,7 @@ export default function DoctorDashboard() {
             Good morning, {doctorName} 👋
           </h2>
           <p style={{ fontSize: 14, color: "var(--text-2)" }}>
-            You have <strong>{APPOINTMENTS.length} appointments</strong> today and{" "}
+            You have <strong>{appointmentsList.length} appointments</strong> today and{" "}
             <strong style={{ color: "var(--danger)" }}>{atRisk} patient{atRisk !== 1 ? "s" : ""} at risk</strong> requiring immediate review.
           </p>
         </div>
@@ -338,7 +395,7 @@ export default function DoctorDashboard() {
 
       {/* ── Summary Cards ── */}
       <section style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 20 }}>
-        <SummaryCard icon={Users}        label="Active Patients"  value={String(PATIENTS.length)} sub="Under care"           color="blue"   href="/doctor/patients" />
+        <SummaryCard icon={Users}        label="Active Patients"  value={String(patientsList.length)} sub="Under care"           color="blue"   href="/doctor/patients" />
         <SummaryCard icon={CheckCircle2} label="On Track"         value={String(onTrack)}         sub="meeting ROM targets"  color="green"  />
         <SummaryCard icon={AlertTriangle}label="Need Attention"   value={String(atRisk + attention)} sub="review recommended" color="amber"  />
         <SummaryCard icon={TrendingUp}   label="Avg Adherence"    value={`${avgAdherence}%`}      sub="across all patients"  color="purple" />
@@ -688,7 +745,7 @@ export default function DoctorDashboard() {
               Today&apos;s Schedule
             </h3>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {APPOINTMENTS.map((appt, i) => (
+              {(appointmentsList as Array<{ time: string; patient?: string; patient_name?: string; type: string; duration: string }>).map((appt, i) => (
                 <div
                   key={i}
                   style={{
@@ -705,7 +762,7 @@ export default function DoctorDashboard() {
                   </span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-1)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {appt.patient}
+                      {appt.patient || appt.patient_name}
                     </div>
                     <div style={{ fontSize: 11, color: "var(--text-3)" }}>{appt.type} · {appt.duration}</div>
                   </div>

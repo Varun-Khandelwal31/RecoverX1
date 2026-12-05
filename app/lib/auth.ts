@@ -82,12 +82,12 @@ export async function updateProfileOnServer(
   return null;
 }
 
-export function clearUser(): void {
+export async function clearUser(): Promise<void> {
   if (typeof window === "undefined") return;
   localStorage.removeItem(KEY);
   localStorage.removeItem(LEGACY_KEY);
   try {
-    fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    await fetch("/api/auth/logout", { method: "POST" });
   } catch {
     // ignore
   }

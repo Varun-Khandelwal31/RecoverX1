@@ -44,11 +44,11 @@ export default function LoginPage() {
       // Save user to client state
       saveUser(data.user);
 
-      // Role-based redirect
-      if (data.user.role === "doctor" || role === "doctor") {
-        router.push("/doctor/dashboard");
+      // Role-based redirect strictly from authenticated server account
+      if (data.user.role === "doctor") {
+        router.replace("/doctor/dashboard");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err) {
       console.error("Login request error:", err);

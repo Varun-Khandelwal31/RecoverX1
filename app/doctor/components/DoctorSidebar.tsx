@@ -31,11 +31,12 @@ export default function DoctorSidebar() {
     setDoctor(getUser());
   }, []);
 
-  const handleLogout = (e: React.MouseEvent) => {
+  const handleLogout = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    clearUser();
-    router.push("/");
+    await clearUser();
+    router.replace("/login");
+    router.refresh();
   };
 
   const linkClass = (active: boolean) =>

@@ -16,20 +16,29 @@ export default function DoctorLayout({
 
   useEffect(() => {
     let active = true;
-    async function verify() {
-      const serverUser = await syncUserWithServer();
-      const user = serverUser || getUser();
-      if (!active) return;
+    const local = getUser();
 
+    if (local) {
+      if (local.role !== "doctor") {
+        router.replace("/dashboard");
+        return;
+      }
+      // Render immediately for fast navigation, verify session cookie in background
+      setLoading(false);
+    }
+
+    syncUserWithServer().then((serverUser) => {
+      if (!active) return;
+      const user = serverUser;
       if (!user) {
-        router.push("/login");
+        router.replace("/login");
       } else if (user.role !== "doctor") {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       } else {
         setLoading(false);
       }
-    }
-    verify();
+    });
+
     return () => {
       active = false;
     };
@@ -38,7 +47,7 @@ export default function DoctorLayout({
   if (loading) {
     return (
       <div className="min-h-screen bg-[var(--bg-page)] flex items-center justify-center">
-        <div className="text-xl font-display text-[var(--text-2)]">Checking authorization...</div>
+        <div className="text-xl font-display text-[var(--text-2)]">Loading doctor portal...</div>
       </div>
     );
   }

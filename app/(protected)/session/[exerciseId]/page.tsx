@@ -80,8 +80,9 @@ function formatTimecode(ms: number) {
 }
 
 const POSE_MODEL_URLS = [
-  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+  "/mediapipe/pose_landmarker_lite.task",
   "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
 ];
 
 function getAngleTone(deviation: number) {
@@ -541,6 +542,8 @@ export default function LiveSessionPage() {
 
   const startCamera = useCallback(async () => {
     setCameraState("starting");
+    // Launch MediaPipe WASM + local .task model loading concurrently with webcam initialization
+    void initMediaPipe();
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraState("error");
@@ -560,7 +563,6 @@ export default function LiveSessionPage() {
         await videoRef.current.play();
       }
       setCameraState("ready");
-      await initMediaPipe();
     } catch (error: unknown) {
       setCameraState(error instanceof DOMException && error.name === "NotAllowedError" ? "denied" : "error");
     }
@@ -578,7 +580,7 @@ export default function LiveSessionPage() {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       landmarkerRef.current?.close?.();
-      window.speechSynthesis?.cancel();
+      voiceCoachRef.current.cancel();
     };
   }, [sessionCleared, showRedFlagWarning, startCamera]);
 

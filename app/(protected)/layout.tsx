@@ -16,20 +16,29 @@ export default function ProtectedLayout({
 
   useEffect(() => {
     let active = true;
-    async function verify() {
-      const serverUser = await syncUserWithServer();
-      const user = serverUser || getUser();
-      if (!active) return;
+    const local = getUser();
 
+    if (local) {
+      if (local.role !== "patient") {
+        router.replace("/doctor/dashboard");
+        return;
+      }
+      // Render immediately for fast navigation, verify session cookie in background
+      setLoading(false);
+    }
+
+    syncUserWithServer().then((serverUser) => {
+      if (!active) return;
+      const user = serverUser;
       if (!user) {
-        router.push("/login");
+        router.replace("/login");
       } else if (user.role !== "patient") {
-        router.push("/doctor/dashboard");
+        router.replace("/doctor/dashboard");
       } else {
         setLoading(false);
       }
-    }
-    verify();
+    });
+
     return () => {
       active = false;
     };
@@ -38,7 +47,7 @@ export default function ProtectedLayout({
   if (loading) {
     return (
       <div className="min-h-screen bg-[var(--bg-page)] flex items-center justify-center">
-        <div className="text-xl font-display text-[var(--text-2)]">Checking authorization...</div>
+        <div className="text-xl font-display text-[var(--text-2)]">Loading workspace...</div>
       </div>
     );
   }

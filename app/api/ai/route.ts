@@ -5,9 +5,8 @@ import { getAuthSession } from "@/app/lib/server/auth";
 export const dynamic = "force-dynamic";
 
 const MODEL_CANDIDATES = [
-  process.env.GEMINI_MODEL || "gemini-2.5-flash",
+  process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
-  "gemini-2.5-pro",
 ];
 
 async function generateWithFallback(

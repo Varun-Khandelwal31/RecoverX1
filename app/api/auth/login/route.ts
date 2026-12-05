@@ -48,9 +48,13 @@ export async function POST(req: Request) {
       message: "Logged in successfully",
     });
 
+    const isHttps =
+      req.headers.get("x-forwarded-proto") === "https" ||
+      req.url.startsWith("https://");
+
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: isHttps,
       maxAge: 60 * 60 * 24 * 30,
       path: "/",
       sameSite: "lax",

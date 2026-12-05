@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
-import { findUserByEmail, createUser, hashPassword } from "@/app/lib/server/db";
+import {
+  createNotificationRecord,
+  createPrescriptionRecord,
+  createUser,
+  findUserByEmail,
+  hashPassword,
+} from "@/app/lib/server/db";
 import { sanitizeUser, SESSION_COOKIE, signSessionToken } from "@/app/lib/server/auth";
+import { emitRealtimeEvent } from "@/app/lib/server/realtime";
 
 export async function POST(req: Request) {
   try {
@@ -50,8 +57,53 @@ export async function POST(req: Request) {
       accessCode: `RX-${Math.floor(1000 + Math.random() * 9000)}`,
     });
 
+    if (assignedRole === "patient") {
+      createPrescriptionRecord({
+        doctor_id: "demo-doctor-001",
+        patient_id: created.id,
+        exercise_name: "Seated Knee Flexion",
+        exercise_key: "knee-flexion",
+        target_angle: 90,
+        target_reps: 10,
+        sets: 3,
+        frequency: "Daily",
+        notes: "Initial starter protocol — move smoothly within comfortable range.",
+      });
+      createPrescriptionRecord({
+        doctor_id: "demo-doctor-001",
+        patient_id: created.id,
+        exercise_name: "Heel Slides",
+        exercise_key: "heel-slides",
+        target_angle: 90,
+        target_reps: 10,
+        sets: 3,
+        frequency: "2x daily",
+        notes: "Keep heel gliding smoothly along the bed or mat.",
+      });
+      createNotificationRecord({
+        user_id: created.id,
+        type: "SESSION_REMINDER",
+        title: "Welcome to RecoverX",
+        message: "Your starter rehab plan is ready. Start your first session anytime!",
+        href: "/session",
+      });
+      createNotificationRecord({
+        user_id: "demo-doctor-001",
+        type: "MILESTONE",
+        title: `New Patient Joined: ${created.name}`,
+        message: `${created.surgeryType || "Post-Op Rehab"} · Code ${created.accessCode}`,
+        href: `/doctor/patients/${created.id}`,
+      });
+    }
+
     const safeUser = sanitizeUser(created);
     const token = signSessionToken(created);
+
+    emitRealtimeEvent({
+      type: "profile",
+      targetRole: "doctor",
+      payload: safeUser,
+    });
 
     const response = NextResponse.json({
       success: true,
@@ -59,9 +111,13 @@ export async function POST(req: Request) {
       message: "Account created successfully",
     });
 
+    const isHttps =
+      req.headers.get("x-forwarded-proto") === "https" ||
+      req.url.startsWith("https://");
+
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: isHttps,
       maxAge: 60 * 60 * 24 * 30,
       path: "/",
       sameSite: "lax",

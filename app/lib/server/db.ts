@@ -197,7 +197,9 @@ export interface DatabaseSchema {
   notifications: NotificationRecord[];
 }
 
-const DB_DIR = path.join(process.cwd(), "data");
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const SEED_FILE = path.join(process.cwd(), "data", "recoverx.db.json");
+const DB_DIR = IS_VERCEL ? "/tmp" : path.join(process.cwd(), "data");
 const DB_FILE = path.join(DB_DIR, "recoverx.db.json");
 
 export function hashPassword(password: string): string {
@@ -734,14 +736,20 @@ export function getDatabase(): DatabaseSchema {
       fs.mkdirSync(DB_DIR, { recursive: true });
     }
 
-    if (!fs.existsSync(DB_FILE)) {
+    const sourceFile = fs.existsSync(DB_FILE)
+      ? DB_FILE
+      : fs.existsSync(SEED_FILE)
+        ? SEED_FILE
+        : null;
+
+    if (!sourceFile) {
       const initial = getInitialData();
       fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), "utf8");
       globalForDb.__recoverxDb = initial;
       return initial;
     }
 
-    const raw = fs.readFileSync(DB_FILE, "utf8");
+    const raw = fs.readFileSync(sourceFile, "utf8");
     const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
     const defaults = getInitialData();
     const hydrated: DatabaseSchema = {

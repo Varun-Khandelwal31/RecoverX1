@@ -35,6 +35,9 @@ export default function Sidebar() {
 
   useEffect(() => {
     setUser(getUser());
+    const onUserUpdate = () => setUser(getUser());
+    window.addEventListener("recoverx-user-updated", onUserUpdate);
+    return () => window.removeEventListener("recoverx-user-updated", onUserUpdate);
   }, []);
 
   const handleLogout = async (e: React.MouseEvent) => {

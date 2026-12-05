@@ -42,6 +42,7 @@ export function saveUser(user: AuthUser): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(KEY, JSON.stringify(user));
   localStorage.setItem(LEGACY_KEY, JSON.stringify(user));
+  window.dispatchEvent(new CustomEvent("recoverx-user-updated", { detail: user }));
 }
 
 export function getUser(): AuthUser | null {

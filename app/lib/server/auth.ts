@@ -3,10 +3,15 @@ import { cookies } from "next/headers";
 import type { UserRecord } from "./db";
 
 export const SESSION_COOKIE = "recoverx_session";
+export const VAULT_COOKIE = "recoverx_vault";
 export const LEGACY_COOKIE = "recoverx_auth";
 
 function getSecret(): string {
-  return process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "recoverx-clinical-dev-secret-2026";
+  return (
+    process.env.AUTH_SECRET ||
+    process.env.NEXTAUTH_SECRET ||
+    "recoverx-clinical-dev-secret-2026"
+  );
 }
 
 /**
@@ -37,44 +42,60 @@ export function verifyPasswordSecure(password: string, storedHash: string): bool
   return legacySha === storedHash;
 }
 
+export type SafeUserSnapshot = Omit<UserRecord, "passwordHash">;
+
 export interface SessionTokenPayload {
   id: string;
   email: string;
   role: "patient" | "doctor";
   exp: number;
+  profile?: SafeUserSnapshot;
 }
 
-export function signSessionToken(user: Pick<UserRecord, "id" | "email" | "role">): string {
-  const payload: SessionTokenPayload = {
-    id: user.id,
-    email: user.email,
-    role: user.role,
-    exp: Date.now() + 1000 * 60 * 60 * 24 * 30, // 30 days
-  };
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+function signPayload(data: unknown): string {
+  const encoded = Buffer.from(JSON.stringify(data), "utf8").toString("base64url");
   const sig = crypto.createHmac("sha256", getSecret()).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
-export function verifySessionToken(token: string | undefined): SessionTokenPayload | null {
+function verifySignedPayload<T>(token: string | undefined): T | null {
   if (!token || !token.includes(".")) return null;
   const [encoded, sig] = token.split(".");
   if (!encoded || !sig) return null;
-  const expectedSig = crypto.createHmac("sha256", getSecret()).update(encoded).digest("base64url");
+  const expectedSig = crypto
+    .createHmac("sha256", getSecret())
+    .update(encoded)
+    .digest("base64url");
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
     return null;
   }
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as SessionTokenPayload;
-    if (!parsed.id || !parsed.role || (parsed.exp && parsed.exp < Date.now())) {
-      return null;
-    }
-    return parsed;
+    return JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as T;
   } catch {
     return null;
   }
+}
+
+export function signSessionToken(user: UserRecord): string {
+  const snapshot = sanitizeUser(user);
+  delete (snapshot as { avatarUrl?: string }).avatarUrl;
+  const payload: SessionTokenPayload = {
+    id: user.id,
+    email: user.email,
+    role: user.role,
+    exp: Date.now() + 1000 * 60 * 60 * 24 * 30, // 30 days
+    profile: snapshot,
+  };
+  return signPayload(payload);
+}
+
+export function verifySessionToken(token: string | undefined): SessionTokenPayload | null {
+  const parsed = verifySignedPayload<SessionTokenPayload>(token);
+  if (!parsed?.id || !parsed?.role) return null;
+  if (parsed.exp && parsed.exp < Date.now()) return null;
+  return parsed;
 }
 
 export function getAuthSession(): SessionTokenPayload | null {
@@ -84,10 +105,13 @@ export function getAuthSession(): SessionTokenPayload | null {
     const verified = verifySessionToken(signedToken);
     if (verified) return verified;
 
-    // Legacy fallback only if signed cookie is absent (e.g. existing browser tab before upgrade)
     const legacy = cookieStore.get(LEGACY_COOKIE)?.value;
     if (legacy) {
-      const parsed = JSON.parse(legacy) as { id?: string; email?: string; role?: "patient" | "doctor" };
+      const parsed = JSON.parse(legacy) as {
+        id?: string;
+        email?: string;
+        role?: "patient" | "doctor";
+      };
       if (parsed?.id && parsed?.role) {
         return {
           id: parsed.id,
@@ -103,7 +127,36 @@ export function getAuthSession(): SessionTokenPayload | null {
   return null;
 }
 
-export function sanitizeUser<T extends { passwordHash?: string }>(user: T): Omit<T, "passwordHash"> {
+/**
+ * Signed httpOnly vault of user accounts created in this browser so serverless
+ * instances without shared disk (/tmp) can still authenticate on subsequent logins.
+ */
+export function readAccountVault(): UserRecord[] {
+  try {
+    const cookieStore = cookies();
+    const raw = cookieStore.get(VAULT_COOKIE)?.value;
+    const parsed = verifySignedPayload<{ accounts?: UserRecord[] }>(raw);
+    return Array.isArray(parsed?.accounts) ? parsed.accounts : [];
+  } catch {
+    return [];
+  }
+}
+
+export function buildUpdatedVaultToken(user: UserRecord): string {
+  const existing = readAccountVault();
+  const compactUser: UserRecord = { ...user };
+  delete compactUser.avatarUrl;
+  const filtered = existing.filter(
+    (u) => u.id !== user.id && u.email.toLowerCase() !== user.email.toLowerCase()
+  );
+  // Keep latest 3 accounts to stay safely below the 4KB browser cookie limit
+  const next = [compactUser, ...filtered].slice(0, 3);
+  return signPayload({ accounts: next });
+}
+
+export function sanitizeUser<T extends { passwordHash?: string }>(
+  user: T
+): Omit<T, "passwordHash"> {
   const clone = { ...user };
   delete clone.passwordHash;
   return clone;

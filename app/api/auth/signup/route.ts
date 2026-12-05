@@ -6,7 +6,13 @@ import {
   findUserByEmail,
   hashPassword,
 } from "@/app/lib/server/db";
-import { sanitizeUser, SESSION_COOKIE, signSessionToken } from "@/app/lib/server/auth";
+import {
+  buildUpdatedVaultToken,
+  sanitizeUser,
+  SESSION_COOKIE,
+  signSessionToken,
+  VAULT_COOKIE,
+} from "@/app/lib/server/auth";
 import { emitRealtimeEvent } from "@/app/lib/server/realtime";
 
 export async function POST(req: Request) {
@@ -98,6 +104,7 @@ export async function POST(req: Request) {
 
     const safeUser = sanitizeUser(created);
     const token = signSessionToken(created);
+    const vaultToken = buildUpdatedVaultToken(created);
 
     emitRealtimeEvent({
       type: "profile",
@@ -116,6 +123,14 @@ export async function POST(req: Request) {
       req.url.startsWith("https://");
 
     response.cookies.set(SESSION_COOKIE, token, {
+      httpOnly: true,
+      secure: isHttps,
+      maxAge: 60 * 60 * 24 * 30,
+      path: "/",
+      sameSite: "lax",
+    });
+
+    response.cookies.set(VAULT_COOKIE, vaultToken, {
       httpOnly: true,
       secure: isHttps,
       maxAge: 60 * 60 * 24 * 30,

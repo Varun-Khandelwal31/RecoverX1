@@ -824,6 +824,21 @@ export function updateUser(id: string, patch: Partial<UserRecord>): UserRecord |
   return db.users[idx];
 }
 
+export function upsertUserRecord(user: UserRecord): UserRecord {
+  const db = getDatabase();
+  const idx = db.users.findIndex(
+    (u) => u.id === user.id || u.email.toLowerCase() === user.email.toLowerCase()
+  );
+  if (idx >= 0) {
+    db.users[idx] = { ...db.users[idx], ...user };
+    saveDatabase(db);
+    return db.users[idx];
+  }
+  db.users.push(user);
+  saveDatabase(db);
+  return user;
+}
+
 export function getSessionsForUser(userId: string): SessionRecord[] {
   const db = getDatabase();
   return db.sessions

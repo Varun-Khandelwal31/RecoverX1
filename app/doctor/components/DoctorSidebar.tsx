@@ -29,6 +29,9 @@ export default function DoctorSidebar() {
 
   useEffect(() => {
     setDoctor(getUser());
+    const onUpdate = () => setDoctor(getUser());
+    window.addEventListener("recoverx-user-updated", onUpdate);
+    return () => window.removeEventListener("recoverx-user-updated", onUpdate);
   }, []);
 
   const handleLogout = async (e: React.MouseEvent) => {

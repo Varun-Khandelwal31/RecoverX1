@@ -130,30 +130,16 @@ export default function ProfilePage() {
         avatarUrl: user.avatarUrl || "",
       };
       setProfile(nextProfile);
-      if (user.accessCode) {
-        setAccessCode(user.accessCode);
-      }
+      const activeCode = user.accessCode || "RX-2026";
+      setAccessCode(activeCode);
+      window.localStorage.setItem("recoverx_access_code", activeCode);
+      window.localStorage.setItem("recoverx-access-code", activeCode);
+      window.localStorage.setItem("antigravity-access-code", activeCode);
       window.localStorage.setItem("recoverx_profile", JSON.stringify(nextProfile));
       window.localStorage.setItem("recoverx-profile", JSON.stringify(nextProfile));
       window.localStorage.setItem("antigravity-profile", JSON.stringify(nextProfile));
     }
   }, [router]);
-
-  useEffect(() => {
-    const savedCode =
-      window.localStorage.getItem("recoverx_access_code") ||
-      window.localStorage.getItem("recoverx-access-code") ||
-      window.localStorage.getItem("antigravity-access-code");
-    if (savedCode) {
-      setAccessCode(savedCode);
-      return;
-    }
-    const defaultCode = "RX-2026";
-    window.localStorage.setItem("recoverx_access_code", defaultCode);
-    window.localStorage.setItem("recoverx-access-code", defaultCode);
-    window.localStorage.setItem("antigravity-access-code", defaultCode);
-    setAccessCode(defaultCode);
-  }, []);
 
   const initials = useMemo(() => {
     return profile.fullName.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();

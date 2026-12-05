@@ -29,10 +29,13 @@ export default function Topbar() {
   const [initials, setInitials] = useState("AS");
 
   useEffect(() => {
-    const user = getUser();
-    if (user?.name) {
-      setInitials(getInitials(user.name));
-    }
+    const sync = () => {
+      const user = getUser();
+      if (user?.name) setInitials(getInitials(user.name));
+    };
+    sync();
+    window.addEventListener("recoverx-user-updated", sync);
+    return () => window.removeEventListener("recoverx-user-updated", sync);
   }, []);
 
   return (
